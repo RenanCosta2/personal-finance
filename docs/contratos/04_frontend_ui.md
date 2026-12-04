@@ -184,4 +184,47 @@ Executadas na raiz do monorepo (`financas_pessoais/`):
 - [ ] **Cadastros Base:** criar conta bancária (arquivar/desarquivar), cartão de crédito (fechamento/vencimento) e categoria customizada; confirmar que categorias `"Padrão"` não exibem botões de edição/exclusão.
 - [ ] **Lançamento Indefinido & Confirmação:** criar despesa `PENDING` com "Valor indefinido" -> conferir banner âmbar no Dashboard e badge `"A definir"` -> clicar em **Confirmar**, preencher valor e validar atualização imediata dos KPIs.
 - [ ] **Compra Parcelada & Fatura:** lançar compra de `R$ 100,00` em `3x` no cartão -> conferir prévia `"1ª parcela de R$ 33,34 + 2x de R$ 33,33"` -> abrir `/cards`, visualizar fatura do mês, clicar em **Marcar Fatura como Paga** -> testar exclusão de parcela única vs. exclusão de todo o parcelamento.
-- [ ] **Recorrências & Regimes:** criar recorrência mensal fixa + variável -> clicar em **Gerar Pendências do Mês** (verificar idempotência ao clicar 2x) -> alternar **Regime de Caixa** vs. **Regime de Competência** no Dashboard e em Movimentações.
+- [ ] **Recorrências & Regimes:** criar recorrência mensal fixa + variável -> verificar sincronização automática e botão **Sincronizar mês atual** (idempotente) -> alternar **Regime de Caixa** vs. **Regime de Competência** no Dashboard e em Movimentações.
+
+---
+
+## 6. Atualizações — Onda 1 (Polimento UX & Fluidez)
+
+Melhorias aplicadas exclusivamente em `apps/web/` mantendo 100% de aderência ao contrato REST (`03_backend_api.md`):
+
+### 6.1 Correção Definitiva do Bloqueio de Scroll (Modais, Layout e Gráficos)
+- **Causa raiz identificada (`apps/web/src/components/ui/dialog.tsx`):** o `useEffect` de scroll-lock dependia de `[open, onClose]` e restaurava um `prevOverflow` local por instância. Ao digitar/re-renderizar com callbacks `onClose` recriados ou abrir modais sobrepostos/sequenciais (ex.: detalhe de fatura + confirmação de pagamento), o efeito podia capturar `document.body.style.overflow === 'hidden'` como valor anterior e manter a rolagem vertical travada após o fechamento.
+- **Correção aplicada:**
+  - Introduzido contador global de modais abertos (`openDialogCount` + `savedBodyOverflow`) com `lockBodyScroll()` / `unlockBodyScroll()`, garantindo restauração determinística de `document.body.style.overflow` quando o último modal fecha.
+  - `onClose` armazenado em `useRef` (`onCloseRef`), restringindo as dependências do `useEffect` apenas a `[open]`.
+  - Em `apps/web/src/index.css`: garantidos `height: auto`, `overflow-y: auto` em `html`, `overflow-x: clip` e `.recharts-wrapper, .recharts-surface { touch-action: pan-y; }` para rolagem fluida sobre gráficos com mouse/touchpad/touch.
+  - Em `apps/web/src/components/layout/app-layout.tsx`: adicionado espaçamento inferior confortável (`pb-12`) no `<main>` para plena visibilidade dos últimos cards do Dashboard.
+
+### 6.2 Fluidez de Navegação, Cache TanStack Query e Micro-animações
+- **`apps/web/src/main.tsx`:** defaults do `QueryClient` ajustados para `staleTime: 30_000`, `gcTime: 5 * 60_000`, `refetchOnWindowFocus: false` e `retry: 1`, tornando a navegação entre abas já visitadas instantânea.
+- **`apps/web/src/hooks/use-finance-queries.ts`:** adicionado `placeholderData: keepPreviousData` em `useDashboardSummary`, `useDashboardCashflow`, `useTransactions` e `useCardStatements`.
+- **`DashboardPage`, `TransactionsPage` e `CardsPage`:** skeletons pesados agora aparecem apenas no carregamento inicial sem dados (`isPending && !data`). Em trocas de mês, filtro, página ou cartão (`isPlaceholderData || isFetching`), o conteúdo permanece visível com transição suave (`opacity-75 transition-opacity duration-200`), barra superior animada discreta e spinner no título — eliminando colapso de altura e saltos de scroll.
+- **`apps/web/src/index.css` + `AppLayout` + `Dialog` + `Button`:** keyframes leves (`page-enter`, `dialog-backdrop-enter`, `dialog-enter`, `progress-indeterminate`) respeitando `@media (prefers-reduced-motion: reduce)`, aplicados no wrapper `<div key={location.pathname} className="page-enter">` de `AppLayout`, na abertura de modais e nas micro-interações (`transition-all duration-150`).
+
+### 6.3 Modal Unificado `"+ Nova Movimentação"`
+- **`apps/web/src/components/transactions/transaction-modal.tsx`:** no modo de criação, o modal exibe no topo as abas **"Lançamento Simples"** e **"Compra Parcelada"** (via `Tabs`), mantendo 100% da lógica de validação, `Idempotency-Key` independente por fluxo, valor indefinido em `PENDING`, vínculo de cartão em `CREDIT` e prévia exata de divisão em centavos (`base + remainder`). Em modo de edição, exibe diretamente o formulário de edição sem abas.
+- **`apps/web/src/components/transactions/installment-modal.tsx`:** convertido em wrapper fino que abre `TransactionModal` em `initialTab="installment"`.
+- **`AppLayout` e `TransactionsPage`:** ambos consomem o mesmo modal unificado.
+
+### 6.4 Confirmação de Logout
+- **`apps/web/src/components/layout/app-layout.tsx`:** o botão de saída (`LogOut`) abre um `ConfirmDialog` (*"Deseja realmente sair da sua conta?"*, botões `"Cancelar"` e `"Sair"`) antes de executar `logout()`.
+
+### 6.5 UX e Clareza em Recorrências
+- **`apps/web/src/pages/recurrences-page.tsx`:** adicionado bloco informativo didático explicando a criação automática de lançamentos pendentes ao acessar o mês no Dashboard ou em Movimentações; botão renomeado para **"Sincronizar mês atual"** (estilo `outline` discreto com tooltip explicativo).
+- **`apps/web/src/hooks/use-finance-queries.ts` (`useCreateRecurrence`):** ao criar uma recorrência ativa (`isActive: true`), executa automaticamente `POST /recurrences/materialize` até o fim do mês atual em `onSuccess` antes de invalidar os caches financeiros.
+
+### 6.6 Dashboard — Fluxo de Caixa `M-3` a `M+3` + Data Labels
+- **`apps/web/src/pages/dashboard-page.tsx`:**
+  - Janela atualizada para `months = 7` e `endMonth = shiftYearMonth(month, 3)`, exibindo **3 meses anteriores + mês selecionado no centro + 3 meses futuros**.
+  - Destaque visual do mês selecionado via `<ReferenceLine x={selectedMonthLabel} ... />` tracejada e label do eixo X em negrito/cor primária.
+  - Adicionados `<LabelList>` nas barras de Receitas e Despesas formatados com `formatCurrencyCompact` (retornando `''` quando `0`), com `margin={{ top: 28, right: 12, left: 4, bottom: 0 }}` e `fontSize={11}` sincronizados com os temas claro e escuro.
+
+### 6.7 Validações da Onda 1
+- `npm run typecheck`: **Aprovado** (`0` erros em `@financas/api` e `@financas/web`).
+- Build Web (`@financas/web` — `tsc --noEmit && vite build`): **Aprovado** (`0` erros, `0` avisos de chunk; `index`: `349.41 kB`, `vendor-charts`: `482.25 kB`, CSS: `36.53 kB`). *(Observação: durante `npm run build` na raiz, `prisma generate` de `@financas/api` encontrou lock `EPERM` do Windows em `query_engine-windows.dll.node` por existir um servidor `dev:api` ativo na máquina; `@financas/api` não foi modificado e passou integralmente em `tsc --noEmit`.)*
+- `npm test`: **Aprovado** (`8/8` arquivos, **`31/31` testes verdes**).
