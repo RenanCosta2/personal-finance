@@ -420,3 +420,160 @@ O script `prisma/seed.ts` semeia **14 categorias padrão do sistema** (`is_syste
    - Se a chave existir e ainda não expirou: retornar o `responseStatus`/`responseBody` salvos quando `requestHash` coincidir, ou `409 Conflict` se o payload divergir.
    - Na materialização de ocorrências de `RecurrenceRule`, tratar violação de unicidade (`P2002`) em `uq_transactions_recurrence_occurrence` como operação idempotente (no-op / já materializada).
    - Agendar/rotinar limpeza periódica de registros expirados em `idempotency_keys` e `refresh_tokens` aproveitando os índices em `expires_at`.
+
+
+---
+
+## 7. Evolução Fase 2 / Onda 3 (Patrimônio Inicial, Metas Financeiras e Lista de Desejos)
+
+### 7.1 Migration Aditiva e Resumo das Alterações
+
+- **Migration:** `apps/api/prisma/migrations/20261204153540_phase2_goals_wishlist_balance/migration.sql` (100% aditiva; preserva integralmente `20261204121126_init`, dados existentes e as 14 categorias de sistema do seed).
+- **Schema:** `apps/api/prisma/schema.prisma` atualizado com todas as `CHECK` constraints e índices parciais embutidos diretamente no `migration.sql` (sem arquivos `.sql` soltos em `migrations/`).
+
+#### Alterações em Entidades Existentes
+- **`User` (`users`):**
+  - `initialBalanceCents BigInt? @map("initial_balance_cents")` — permite `0` ou valor negativo (ex.: cheque especial).
+  - `initialBalanceOn DateTime? @map("initial_balance_on") @db.Date` — data de referência para cálculo do Patrimônio Atual Acumulado (`Saldo Base + Receitas Confirmadas − Despesas Confirmadas` a partir de `initial_balance_on`).
+  - Relações adicionadas: `financialGoals FinancialGoal[]` e `wishlistItems WishlistItem[]`.
+- **`Transaction` (`transactions`):**
+  - Relação reversa adicionada: `wishlistItems WishlistItem[]`.
+- **`CreditCardStatement` (`credit_card_statements`):**
+  - Novos índices compostos para acelerar o **Calendário Financeiro Unificado** (consultas por intervalo de mês sem dependência de `status`):
+    - `idx_credit_card_statements_user_due_on` em `(user_id, due_on)`
+    - `idx_credit_card_statements_user_closing_on` em `(user_id, closing_on)`
+
+#### Novos Enums (`Prisma` ↔ `PostgreSQL`)
+
+| Enum Prisma | Tipo PostgreSQL (`@@map`) | Valores Literais |
+|---|---|---|
+| `GoalType` | `goal_type` | `MONTHLY_SAVINGS`, `MONTHLY_SPENDING_CAP`, `LONG_TERM_SAVINGS` |
+| `GoalStatus` | `goal_status` | `ACTIVE`, `COMPLETED`, `ARCHIVED` |
+| `WishlistPriority` | `wishlist_priority` | `LOW`, `MEDIUM`, `HIGH` |
+| `WishlistStatus` | `wishlist_status` | `WANTING`, `PURCHASED`, `DISCARDED` |
+
+#### Novas Tabelas
+
+| Model Prisma | Tabela PostgreSQL | Chave Primária | Multi-Tenant (`user_id`) | Soft Delete (`deleted_at`) | Relacionamentos e `onDelete` |
+|---|---|---|---|---|---|
+| `FinancialGoal` | `financial_goals` | `id` (`UUID`) | `NOT NULL` | **Sim** | `user` (`Restrict`). |
+| `WishlistItem` | `wishlist_items` | `id` (`UUID`) | `NOT NULL` | **Sim** | `user` (`Restrict`), `purchasedTransaction?` (`SetNull`). |
+
+- **Calendário Financeiro Unificado:** consolidado diretamente sobre `transactions`, `recurrence_rules` e `credit_card_statements` — nenhuma nova tabela foi necessária.
+
+### 7.2 Diagrama ER Complementar (Fase 2 / Onda 3)
+
+```mermaid
+erDiagram
+    users {
+        uuid id PK
+        varchar email UK
+        bigint initial_balance_cents "Opcional, pode ser <= 0"
+        date initial_balance_on "Opcional, pareado com cents"
+        timestamptz deleted_at "Soft delete"
+    }
+
+    transactions {
+        uuid id PK
+        uuid user_id FK
+        enum type "transaction_type"
+        enum status "transaction_status"
+        bigint amount_cents
+        date settlement_on
+        timestamptz deleted_at "Soft delete"
+    }
+
+    financial_goals {
+        uuid id PK
+        uuid user_id FK
+        enum type "goal_type"
+        enum status "goal_status default ACTIVE"
+        varchar name "VARCHAR(120)"
+        bigint target_amount_cents "> 0"
+        bigint current_amount_cents ">= 0, default 0"
+        char currency "CHAR(3) default BRL"
+        smallint reference_year "2000..2100 opcional"
+        smallint reference_month "1..12 opcional"
+        date target_on "Obrigatorio se LONG_TERM_SAVINGS"
+        text notes "Opcional"
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at "Soft delete"
+    }
+
+    wishlist_items {
+        uuid id PK
+        uuid user_id FK
+        varchar name "VARCHAR(160)"
+        bigint price_cents "> 0"
+        smallint planned_installments "1..120, default 1"
+        char currency "CHAR(3) default BRL"
+        enum priority "wishlist_priority default MEDIUM"
+        enum status "wishlist_status default WANTING"
+        char target_month "CHAR(7) YYYY-MM opcional"
+        text url "Opcional"
+        text notes "Opcional"
+        timestamptz purchased_at "Apenas se PURCHASED"
+        uuid purchased_transaction_id FK "Opcional, SetNull"
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at "Soft delete"
+    }
+
+    users ||--o{ financial_goals : "define metas"
+    users ||--o{ wishlist_items : "registra desejos"
+    users ||--o{ transactions : "registra"
+    transactions |o--o{ wishlist_items : "compra efetivada"
+```
+
+### 7.3 Novas `CHECK` Constraints e Índices (Fase 2 / Onda 3)
+
+#### `CHECK` Constraints Adicionadas (11)
+
+| Tabela | Constraint | Regra Garantida no Banco |
+|---|---|---|
+| `users` | `chk_users_initial_balance_pair` | `(initial_balance_cents IS NULL AND initial_balance_on IS NULL) OR (initial_balance_cents IS NOT NULL AND initial_balance_on IS NOT NULL)` |
+| `financial_goals` | `chk_financial_goals_target_positive` | `target_amount_cents > 0` |
+| `financial_goals` | `chk_financial_goals_current_non_negative` | `current_amount_cents >= 0` |
+| `financial_goals` | `chk_financial_goals_currency_format` | `currency ~ '^[A-Z]{3}$'` |
+| `financial_goals` | `chk_financial_goals_period_consistency` | `(reference_year IS NULL AND reference_month IS NULL) OR (reference_year IS NOT NULL AND reference_month IS NOT NULL AND reference_year BETWEEN 2000 AND 2100 AND reference_month BETWEEN 1 AND 12)` |
+| `financial_goals` | `chk_financial_goals_type_fields` | `(type = 'LONG_TERM_SAVINGS' AND target_on IS NOT NULL AND reference_year IS NULL AND reference_month IS NULL) OR (type IN ('MONTHLY_SAVINGS', 'MONTHLY_SPENDING_CAP') AND target_on IS NULL)` |
+| `wishlist_items` | `chk_wishlist_items_price_positive` | `price_cents > 0` |
+| `wishlist_items` | `chk_wishlist_items_planned_installments` | `planned_installments BETWEEN 1 AND 120` |
+| `wishlist_items` | `chk_wishlist_items_currency_format` | `currency ~ '^[A-Z]{3}$'` |
+| `wishlist_items` | `chk_wishlist_items_target_month_format` | `target_month IS NULL OR target_month ~ '^2[0-9]{3}-(0[1-9]|1[0-2])$'` |
+| `wishlist_items` | `chk_wishlist_items_purchased_at` | `status = 'PURCHASED' OR purchased_at IS NULL` |
+
+#### Novos Índices (Parciais, Únicos e Compostos)
+
+| Tabela | Índice | Definição | Finalidade |
+|---|---|---|---|
+| `financial_goals` | `uq_financial_goals_monthly_default_active` | `UNIQUE (user_id, type) WHERE type IN ('MONTHLY_SAVINGS', 'MONTHLY_SPENDING_CAP') AND reference_year IS NULL AND status = 'ACTIVE' AND deleted_at IS NULL` | Garante no máximo 1 meta mensal padrão ativa por tipo/usuário. |
+| `financial_goals` | `uq_financial_goals_monthly_period_active` | `UNIQUE (user_id, type, reference_year, reference_month) WHERE reference_year IS NOT NULL AND status = 'ACTIVE' AND deleted_at IS NULL` | Garante no máximo 1 override mensal ativo por tipo/mês/usuário. |
+| `financial_goals` | `idx_financial_goals_user_active` | `(user_id, type, status) WHERE deleted_at IS NULL` | Consultas de metas ativas/arquivadas por usuário e tipo. |
+| `financial_goals` | `idx_financial_goals_user_id` | `(user_id)` | Índice padrão de FK. |
+| `wishlist_items` | `idx_wishlist_items_user_status` | `(user_id, status, priority) WHERE deleted_at IS NULL` | Listagem da Wishlist ordenada por status e prioridade. |
+| `wishlist_items` | `idx_wishlist_items_user_id` | `(user_id)` | Índice padrão de FK. |
+| `wishlist_items` | `idx_wishlist_items_purchased_tx` | `(purchased_transaction_id)` | Vínculo opcional com a transação gerada ao marcar item como comprado. |
+| `credit_card_statements` | `idx_credit_card_statements_user_due_on` | `(user_id, due_on)` | Consultas por vencimento de fatura no Calendário Financeiro Unificado. |
+| `credit_card_statements` | `idx_credit_card_statements_user_closing_on` | `(user_id, closing_on)` | Consultas por fechamento de fatura no Calendário Financeiro Unificado. |
+
+### 7.4 Instruções de Handoff para o Backend (Onda 3)
+
+1. **Conversão Explícita de `BigInt`:**
+   - Novos campos `BigInt`: `users.initialBalanceCents`, `financial_goals.targetAmountCents`, `financial_goals.currentAmountCents` e `wishlist_items.priceCents`.
+   - Sempre converter para `number` na camada de serialização DTO (validando `Math.abs` / limite seguro `Number.MAX_SAFE_INTEGER`) e de inteiro validado via Zod para `BigInt(value)` na escrita.
+   - **Atenção em `users.initialBalanceCents`:** diferentemente dos demais valores monetários, `initialBalanceCents` **aceita `0` e valores negativos** (cheque especial). Valide no Zod com `.int()` (sem `.positive()`), e sempre grave ou limpe em par com `initialBalanceOn` para respeitar `chk_users_initial_balance_pair`.
+   - **Atenção em `financial_goals.currentAmountCents`:** aceita `0` (`>= 0`, validar com `.int().min(0)`).
+   - **Datas `@db.Date`:** aplicar a mesma regra UTC da Seção 6 para `users.initialBalanceOn` e `financial_goals.targetOn` (`new Date(isoDate + 'T00:00:00.000Z')` na escrita e `date.toISOString().slice(0, 10)` na leitura).
+2. **Regra de Precedência para Metas Mensais (`MONTHLY_SAVINGS` e `MONTHLY_SPENDING_CAP`):**
+   - Ao resolver a meta vigente de um usuário para um determinado `(year, month)` e `type`:
+     1. Buscar primeiro um **override específico do mês**: `WHERE user_id = :userId AND type = :type AND reference_year = :year AND reference_month = :month AND status = 'ACTIVE' AND deleted_at IS NULL`.
+     2. Caso não exista, aplicar fallback para a **meta mensal padrão**: `WHERE user_id = :userId AND type = :type AND reference_year IS NULL AND reference_month IS NULL AND status = 'ACTIVE' AND deleted_at IS NULL`.
+   - A mesma precedência deve ser usada no cálculo do saldo livre projetado (`availableForWishlistCents`) do semáforo da Lista de Desejos.
+3. **Tratamento de Conflito (`P2002`) nos Índices Únicos de Metas:**
+   - Ao criar ou reativar (`status = 'ACTIVE'`) uma `FinancialGoal`, capturar erro `PrismaClientKnownRequestError` com código `P2002` nos índices `uq_financial_goals_monthly_default_active` ou `uq_financial_goals_monthly_period_active` e traduzir para **`409 Conflict`** com mensagem clara orientando o usuário a editar ou arquivar a meta ativa existente (ou oferecer fluxo de substituição atômica em `$transaction` marcando a anterior como `ARCHIVED` antes de criar a nova).
+4. **Integridade de `WishlistItem` e `purchasedTransactionId`:**
+   - Ao marcar um item como `PURCHASED`, definir `purchasedAt = new Date()` e, caso vinculado a uma transação (`purchasedTransactionId`), validar que a transação pertence ao mesmo `userId` e possui `deletedAt: null` (anti-IDOR).
+   - Ao reverter um item de `PURCHASED` para `WANTING` ou `DISCARDED`, **limpar obrigatoriamente `purchasedAt: null`** (exigido por `chk_wishlist_items_purchased_at`) e avaliar desvincular `purchasedTransactionId: null`.
+   - Sempre filtrar todas as queries em `financial_goals` e `wishlist_items` por `userId` do JWT e `deletedAt: null`.

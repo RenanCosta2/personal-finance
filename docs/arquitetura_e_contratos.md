@@ -26,10 +26,15 @@
    - Visão padrão por **Regime de Caixa (`settlement_on`)**, com alternância para **Regime de Competência (`occurred_on`)**.
    - Cards de resumo (Receitas, Despesas, Resultado do Mês, Previsto vs. Confirmado), gráfico por categoria, evolução mensal e resumo de faturas.
 
-### Fase 2 — Evolução Planejada (Próximo Ciclo)
-- **Metas Financeiras (`financial_goals`):** metas de economia e teto de gastos mensais/futuros.
-- **Lista de Desejos (`wishlist_items`):** cálculo automático contra o **saldo livre projetado** (`Receitas previstas/confirmadas − Despesas fixas/variáveis previstas/confirmadas − Meta de economia`) com **semáforo de cores** (Verde / Amarelo / Vermelho).
-- **Calendário Financeiro Avançado:** visualização mensal/semanal unificada de eventos fixos, faturas e eventos futuros de valor indefinido.
+### Fase 2 — Onda 3 (Especificação Consolidada)
+- **Patrimônio / Saldo Inicial (`users.initial_balance_cents` + `initial_balance_on`):** saldo inicial único do usuário com data de referência, permitindo calcular o **Patrimônio Atual Acumulado** (`Saldo Base + Receitas Confirmadas − Despesas Confirmadas` a partir da data de referência) separado do resultado mensal, sem exigir conciliação de transferências entre bancos.
+- **Metas Financeiras (`financial_goals`):** suporte a **Meta Mensal de Economia (`MONTHLY_SAVINGS`)**, **Teto Mensal de Gastos (`MONTHLY_SPENDING_CAP`)** — ambos podendo ser padrão recorrente ou específico de um mês — e **Metas Futuras de Longo Prazo (`LONG_TERM_SAVINGS`)** com prazo alvo e acompanhamento de progresso.
+- **Lista de Desejos (`wishlist_items`):** cálculo automático contra o **saldo livre projetado** (`availableForWishlistCents`, considerando receitas/despesas confirmadas e previstas + meta mensal de economia e teto de gastos) com **semáforo de 3 cores por margem percentual**:
+  - **Verde (`GREEN`):** sobra `>= 30%` do saldo livre após o impacto mensal do item.
+  - **Amarelo (`YELLOW`):** cabe no saldo livre (`>= 0`), porém com sobra `< 30%`.
+  - **Vermelho (`RED`):** estoura a meta/orçamento do mês (`< 0` ou saldo livre `<= 0`).
+  - Sempre acompanhado de alerta quando `undefinedPendingCount > 0`.
+- **Calendário Financeiro Unificado:** consolidado diretamente sobre `transactions` (`PENDING`/`CONFIRMED`), `recurrence_rules` (materializadas de forma idempotente) e `credit_card_statements` (`closingOn`/`dueOn`), permitindo criar eventos futuros (valor definido ou indefinido) direto no dia sem duplicar tabelas.
 
 ---
 
