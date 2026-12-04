@@ -7,9 +7,15 @@ import {
   AppError,
   conflict,
   unauthorized,
+  validationError,
 } from '../../lib/errors.js';
 import { createAuditLog, type AuditContext } from '../../lib/audit.js';
-import type { LoginBody, RegisterBody } from './auth.schemas.js';
+import type {
+  ChangePasswordBody,
+  LoginBody,
+  RegisterBody,
+  UpdateMeBody,
+} from './auth.schemas.js';
 
 export const REFRESH_TOKEN_COOKIE_NAME = 'refresh_token';
 export const REFRESH_TOKEN_COOKIE_PATH = '/api/v1/auth';
@@ -365,4 +371,180 @@ export async function getAuthenticatedUser(userId: string): Promise<UserDto> {
   }
 
   return toUserDto(user);
+}
+
+export async function updateAuthenticatedUser(
+  userId: string,
+  input: UpdateMeBody,
+  context: AuditContext,
+): Promise<UserDto> {
+  const user = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      deletedAt: null,
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw unauthorized('Usuário não encontrado ou inativo.');
+  }
+
+  const nextName = input.name ?? user.name;
+  const normalizedEmail =
+    input.email !== undefined ? input.email.trim().toLowerCase() : user.email;
+  const emailChanged = normalizedEmail !== user.email;
+
+  if (emailChanged) {
+    if (!input.currentPassword) {
+      throw validationError(
+        'Informe currentPassword para confirmar a alteração de e-mail.',
+      );
+    }
+
+    const passwordValid = await argon2.verify(
+      user.passwordHash,
+      input.currentPassword,
+    );
+    if (!passwordValid) {
+      throw unauthorized('Senha atual incorreta.');
+    }
+
+    const existingEmail = await prisma.user.findFirst({
+      where: {
+        email: normalizedEmail,
+        deletedAt: null,
+        id: { not: user.id },
+      },
+      select: { id: true },
+    });
+
+    if (existingEmail) {
+      throw conflict('Já existe uma conta cadastrada com este e-mail.');
+    }
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const record = await tx.user.update({
+      where: { id: user.id },
+      data: {
+        name: nextName,
+        email: normalizedEmail,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'UPDATE_PROFILE',
+      oldValues: {
+        name: user.name,
+        email: user.email,
+      },
+      newValues: {
+        name: record.name,
+        email: record.email,
+      },
+      context,
+    });
+
+    return record;
+  });
+
+  return toUserDto(updated);
+}
+
+export async function changeUserPassword(
+  userId: string,
+  input: ChangePasswordBody,
+  context: AuditContext,
+): Promise<AuthSessionResult> {
+  const user = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      deletedAt: null,
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw unauthorized('Usuário não encontrado ou inativo.');
+  }
+
+  const passwordValid = await argon2.verify(
+    user.passwordHash,
+    input.currentPassword,
+  );
+  if (!passwordValid) {
+    await createAuditLog(prisma, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'CHANGE_PASSWORD_FAILED',
+      context,
+    });
+
+    throw unauthorized('Senha atual incorreta.');
+  }
+
+  if (input.newPassword === input.currentPassword) {
+    throw validationError('A nova senha deve ser diferente da senha atual.');
+  }
+
+  const newPasswordHash = await argon2.hash(input.newPassword, {
+    type: argon2.argon2id,
+  });
+
+  const rawRefreshToken = generateOpaqueToken();
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const familyId = randomUUID();
+  const expiresAt = getRefreshTokenExpiresAt();
+  const now = new Date();
+
+  const updatedUser = await prisma.$transaction(async (tx) => {
+    const record = await tx.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: newPasswordHash,
+      },
+    });
+
+    await tx.refreshToken.updateMany({
+      where: {
+        userId: user.id,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    await tx.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        familyId,
+        expiresAt,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'CHANGE_PASSWORD',
+      newValues: { familyId },
+      context,
+    });
+
+    return record;
+  });
+
+  return {
+    user: toUserDto(updatedUser),
+    rawRefreshToken,
+  };
 }

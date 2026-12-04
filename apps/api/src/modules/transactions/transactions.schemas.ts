@@ -6,6 +6,7 @@ import {
 import { z } from 'zod';
 import { paginationQuerySchema } from '../../lib/pagination.js';
 import {
+  csvOrArraySchema,
   isoDateSchema,
   positiveCentsSchema,
   uuidSchema,
@@ -25,17 +26,24 @@ export const installmentGroupIdParamsSchema = z.object({
 });
 
 export const listTransactionsQuerySchema = paginationQuerySchema.extend({
+  months: csvOrArraySchema(yearMonthSchema, 24),
   month: yearMonthSchema.optional(),
   from: isoDateSchema.optional(),
   to: isoDateSchema.optional(),
   dateMode: dateModeSchema,
   type: z.nativeEnum(TransactionType).optional(),
+  types: csvOrArraySchema(z.nativeEnum(TransactionType)),
   status: z.nativeEnum(TransactionStatus).optional(),
+  statuses: csvOrArraySchema(z.nativeEnum(TransactionStatus)),
   categoryId: uuidSchema.optional(),
+  categoryIds: csvOrArraySchema(uuidSchema),
   accountId: uuidSchema.optional(),
+  accountIds: csvOrArraySchema(uuidSchema),
   creditCardId: uuidSchema.optional(),
+  creditCardIds: csvOrArraySchema(uuidSchema),
   statementId: uuidSchema.optional(),
   paymentMethod: z.nativeEnum(PaymentMethod).optional(),
+  paymentMethods: csvOrArraySchema(z.nativeEnum(PaymentMethod)),
   search: z.string().trim().min(1).max(120).optional(),
 });
 

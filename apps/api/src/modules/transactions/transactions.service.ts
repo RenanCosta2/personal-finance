@@ -55,6 +55,33 @@ export interface CreateInstallmentsResultDto {
   transactions: TransactionDto[];
 }
 
+export interface TransactionsSummaryDto {
+  totalCount: number;
+  incomeConfirmedCents: number;
+  incomePendingCents: number;
+  incomeTotalCents: number;
+  expenseConfirmedCents: number;
+  expensePendingCents: number;
+  expenseTotalCents: number;
+  netTotalCents: number;
+  undefinedAmountCount: number;
+  cancelledCount: number;
+}
+
+function mergeSingleAndMulti<T>(single?: T, multi?: T[]): T[] | undefined {
+  const combined: T[] = [];
+  if (single !== undefined) {
+    combined.push(single);
+  }
+  if (multi !== undefined) {
+    combined.push(...multi);
+  }
+  if (combined.length === 0) {
+    return undefined;
+  }
+  return Array.from(new Set(combined));
+}
+
 function toInstallmentGroupDto(group: InstallmentGroup): InstallmentGroupDto {
   return {
     id: group.id,
@@ -72,17 +99,50 @@ function toInstallmentGroupDto(group: InstallmentGroup): InstallmentGroupDto {
 export async function listTransactions(
   userId: string,
   query: ListTransactionsQuery,
-): Promise<{ data: TransactionDto[]; meta: PaginationMeta }> {
-  let fromDate: Date | undefined;
-  let toDate: Date | undefined;
+): Promise<{
+  data: TransactionDto[];
+  meta: PaginationMeta;
+  summary: TransactionsSummaryDto;
+}> {
+  const andConditions: Prisma.TransactionWhereInput[] = [];
   let materializeUntilIso: string | undefined;
 
-  if (query.month) {
+  if (query.months && query.months.length > 0) {
+    const sortedMonths = [...query.months].sort();
+    const ranges = sortedMonths.map((m) => getMonthRangeUtc(m));
+    materializeUntilIso = ranges[ranges.length - 1]!.toIso;
+
+    if (ranges.length === 1) {
+      const only = ranges[0]!;
+      const filter = { gte: only.from, lte: only.to };
+      andConditions.push(
+        query.dateMode === 'occurred'
+          ? { occurredOn: filter }
+          : { settlementOn: filter },
+      );
+    } else {
+      andConditions.push({
+        OR: ranges.map((range) => {
+          const filter = { gte: range.from, lte: range.to };
+          return query.dateMode === 'occurred'
+            ? { occurredOn: filter }
+            : { settlementOn: filter };
+        }),
+      });
+    }
+  } else if (query.month) {
     const range = getMonthRangeUtc(query.month);
-    fromDate = range.from;
-    toDate = range.to;
     materializeUntilIso = range.toIso;
+    const filter = { gte: range.from, lte: range.to };
+    andConditions.push(
+      query.dateMode === 'occurred'
+        ? { occurredOn: filter }
+        : { settlementOn: filter },
+    );
   } else {
+    let fromDate: Date | undefined;
+    let toDate: Date | undefined;
+
     if (query.from) {
       fromDate = parseIsoDateToUtc(query.from);
     }
@@ -93,6 +153,18 @@ export async function listTransactions(
     if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
       throw validationError('Parâmetro "from" deve ser menor ou igual a "to".');
     }
+
+    if (fromDate || toDate) {
+      const filter: Prisma.DateTimeFilter = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+      andConditions.push(
+        query.dateMode === 'occurred'
+          ? { occurredOn: filter }
+          : { settlementOn: filter },
+      );
+    }
   }
 
   if (materializeUntilIso) {
@@ -101,58 +173,155 @@ export async function listTransactions(
     });
   }
 
-  const dateFilter: Prisma.DateTimeFilter | undefined =
-    fromDate || toDate
-      ? {
-          ...(fromDate ? { gte: fromDate } : {}),
-          ...(toDate ? { lte: toDate } : {}),
-        }
-      : undefined;
+  const types = mergeSingleAndMulti(query.type, query.types);
+  const statuses = mergeSingleAndMulti(query.status, query.statuses);
+  const categoryIds = mergeSingleAndMulti(query.categoryId, query.categoryIds);
+  const accountIds = mergeSingleAndMulti(query.accountId, query.accountIds);
+  const creditCardIds = mergeSingleAndMulti(
+    query.creditCardId,
+    query.creditCardIds,
+  );
+  const paymentMethods = mergeSingleAndMulti(
+    query.paymentMethod,
+    query.paymentMethods,
+  );
+
+  if (query.search) {
+    andConditions.push({
+      OR: [
+        { description: { contains: query.search, mode: 'insensitive' } },
+        { notes: { contains: query.search, mode: 'insensitive' } },
+      ],
+    });
+  }
 
   const where: Prisma.TransactionWhereInput = {
     userId,
     deletedAt: null,
-    ...(dateFilter
-      ? query.dateMode === 'occurred'
-        ? { occurredOn: dateFilter }
-        : { settlementOn: dateFilter }
+    ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+    ...(types ? { type: types.length === 1 ? types[0] : { in: types } } : {}),
+    ...(statuses
+      ? { status: statuses.length === 1 ? statuses[0] : { in: statuses } }
       : {}),
-    ...(query.type ? { type: query.type } : {}),
-    ...(query.status ? { status: query.status } : {}),
-    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.accountId ? { accountId: query.accountId } : {}),
-    ...(query.creditCardId ? { creditCardId: query.creditCardId } : {}),
-    ...(query.statementId ? { statementId: query.statementId } : {}),
-    ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
-    ...(query.search
+    ...(categoryIds
       ? {
-          OR: [
-            { description: { contains: query.search, mode: 'insensitive' } },
-            { notes: { contains: query.search, mode: 'insensitive' } },
-          ],
+          categoryId:
+            categoryIds.length === 1 ? categoryIds[0] : { in: categoryIds },
+        }
+      : {}),
+    ...(accountIds
+      ? {
+          accountId:
+            accountIds.length === 1 ? accountIds[0] : { in: accountIds },
+        }
+      : {}),
+    ...(creditCardIds
+      ? {
+          creditCardId:
+            creditCardIds.length === 1
+              ? creditCardIds[0]
+              : { in: creditCardIds },
+        }
+      : {}),
+    ...(query.statementId ? { statementId: query.statementId } : {}),
+    ...(paymentMethods
+      ? {
+          paymentMethod:
+            paymentMethods.length === 1
+              ? paymentMethods[0]
+              : { in: paymentMethods },
         }
       : {}),
   };
 
   const skip = (query.page - 1) * query.pageSize;
 
-  const [total, records] = await prisma.$transaction([
-    prisma.transaction.count({ where }),
-    prisma.transaction.findMany({
-      where,
-      include: transactionSummaryInclude,
-      orderBy:
-        query.dateMode === 'occurred'
-          ? [{ occurredOn: 'desc' }, { createdAt: 'desc' }]
-          : [{ settlementOn: 'desc' }, { createdAt: 'desc' }],
-      skip,
-      take: query.pageSize,
-    }),
-  ]);
+  const [total, records, groupedTotals, undefinedAmountCount] =
+    await prisma.$transaction([
+      prisma.transaction.count({ where }),
+      prisma.transaction.findMany({
+        where,
+        include: transactionSummaryInclude,
+        orderBy:
+          query.dateMode === 'occurred'
+            ? [{ occurredOn: 'desc' }, { createdAt: 'desc' }]
+            : [{ settlementOn: 'desc' }, { createdAt: 'desc' }],
+        skip,
+        take: query.pageSize,
+      }),
+      prisma.transaction.groupBy({
+        by: ['type', 'status'],
+        where,
+        orderBy: [{ type: 'asc' }, { status: 'asc' }],
+        _sum: {
+          amountCents: true,
+        },
+        _count: {
+          _all: true,
+        },
+      }),
+      prisma.transaction.count({
+        where: {
+          AND: [
+            where,
+            {
+              status: { not: 'CANCELLED' },
+              amountCents: null,
+            },
+          ],
+        },
+      }),
+    ]);
+
+  let incomeConfirmed = 0n;
+  let incomePending = 0n;
+  let expenseConfirmed = 0n;
+  let expensePending = 0n;
+  let cancelledCount = 0;
+
+  for (const row of groupedTotals) {
+    const rowCount =
+      typeof row._count === 'object' && row._count !== null
+        ? (row._count._all ?? 0)
+        : 0;
+
+    if (row.status === 'CANCELLED') {
+      cancelledCount += rowCount;
+      continue;
+    }
+
+    const sum = row._sum?.amountCents ?? 0n;
+    if (row.type === 'INCOME') {
+      if (row.status === 'CONFIRMED') {
+        incomeConfirmed += sum;
+      } else {
+        incomePending += sum;
+      }
+    } else if (row.status === 'CONFIRMED') {
+      expenseConfirmed += sum;
+    } else {
+      expensePending += sum;
+    }
+  }
+
+  const incomeTotal = incomeConfirmed + incomePending;
+  const expenseTotal = expenseConfirmed + expensePending;
 
   return {
     data: records.map(toTransactionDto),
     meta: buildPaginationMeta(query.page, query.pageSize, total),
+    summary: {
+      totalCount: total,
+      incomeConfirmedCents: toSafeNumberCents(incomeConfirmed),
+      incomePendingCents: toSafeNumberCents(incomePending),
+      incomeTotalCents: toSafeNumberCents(incomeTotal),
+      expenseConfirmedCents: toSafeNumberCents(expenseConfirmed),
+      expensePendingCents: toSafeNumberCents(expensePending),
+      expenseTotalCents: toSafeNumberCents(expenseTotal),
+      netTotalCents: toSafeNumberCents(incomeTotal - expenseTotal),
+      undefinedAmountCount,
+      cancelledCount,
+    },
   };
 }
 

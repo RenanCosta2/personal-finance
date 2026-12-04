@@ -28,6 +28,45 @@ export const booleanQuerySchema = z
   .default(false)
   .transform((v) => v === true || v === 'true');
 
+export function csvOrArraySchema<S extends z.ZodTypeAny>(
+  itemSchema: S,
+  maxItems = 50,
+) {
+  return z.preprocess(
+    (raw) => {
+      if (raw === undefined || raw === null) {
+        return undefined;
+      }
+
+      const items = (Array.isArray(raw) ? raw : [raw])
+        .flatMap((entry) =>
+          typeof entry === 'string' ? entry.split(',') : [entry],
+        )
+        .map((entry) => (typeof entry === 'string' ? entry.trim() : entry))
+        .filter((entry) => entry !== '');
+
+      if (items.length === 0) {
+        return undefined;
+      }
+
+      const seen = new Set<unknown>();
+      const unique: unknown[] = [];
+      for (const item of items) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          unique.push(item);
+        }
+      }
+
+      return unique;
+    },
+    z
+      .array(itemSchema)
+      .max(maxItems, `Máximo de ${maxItems} itens permitidos neste filtro.`)
+      .optional(),
+  );
+}
+
 export function parseWithZod<S extends z.ZodTypeAny>(
   schema: S,
   data: unknown,

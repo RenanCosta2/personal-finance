@@ -2,8 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { extractAuditContext } from '../../lib/audit.js';
 import { parseWithZod } from '../../lib/zod.js';
 import { authRateLimitConfig } from '../../plugins/rate-limit.js';
-import { loginBodySchema, registerBodySchema } from './auth.schemas.js';
 import {
+  changePasswordBodySchema,
+  loginBodySchema,
+  registerBodySchema,
+  updateMeBodySchema,
+} from './auth.schemas.js';
+import {
+  changeUserPassword,
   getAuthenticatedUser,
   getRefreshCookieOptions,
   loginUser,
@@ -12,6 +18,7 @@ import {
   REFRESH_TOKEN_COOKIE_PATH,
   refreshSession,
   registerUser,
+  updateAuthenticatedUser,
 } from './auth.service.js';
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
@@ -153,6 +160,61 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const user = await getAuthenticatedUser(request.user.sub);
       return reply.status(200).send({ user });
+    },
+  );
+
+  app.patch(
+    '/me',
+    {
+      preHandler: [app.authenticate],
+      schema: {
+        tags: ['Auth'],
+        summary: 'Atualizar nome e/ou e-mail do usuário autenticado',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const body = parseWithZod(updateMeBodySchema, request.body);
+      const user = await updateAuthenticatedUser(
+        request.user.sub,
+        body,
+        extractAuditContext(request),
+      );
+      return reply.status(200).send({ user });
+    },
+  );
+
+  app.post(
+    '/change-password',
+    {
+      preHandler: [app.authenticate],
+      config: { rateLimit: authRateLimitConfig },
+      schema: {
+        tags: ['Auth'],
+        summary: 'Alterar senha do usuário autenticado e revogar sessões antigas',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const body = parseWithZod(changePasswordBodySchema, request.body);
+      const context = extractAuditContext(request);
+      const result = await changeUserPassword(request.user.sub, body, context);
+
+      const accessToken = app.jwt.sign({
+        sub: result.user.id,
+        role: result.user.role,
+      });
+
+      reply.setCookie(
+        REFRESH_TOKEN_COOKIE_NAME,
+        result.rawRefreshToken,
+        getRefreshCookieOptions(),
+      );
+
+      return reply.status(200).send({
+        user: result.user,
+        accessToken,
+      });
     },
   );
 }

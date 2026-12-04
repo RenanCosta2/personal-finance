@@ -32,5 +32,46 @@ export const loginBodySchema = z
   })
   .strict();
 
+export const updateMeBodySchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Nome deve ter no mínimo 2 caracteres.')
+      .max(120, 'Nome deve ter no máximo 120 caracteres.')
+      .optional(),
+    email: z
+      .string()
+      .trim()
+      .email('E-mail inválido.')
+      .max(255, 'E-mail deve ter no máximo 255 caracteres.')
+      .transform((v) => v.toLowerCase())
+      .optional(),
+    currentPassword: z
+      .string()
+      .min(1, 'Senha atual inválida.')
+      .max(128)
+      .optional(),
+  })
+  .strict()
+  .refine((data) => data.name !== undefined || data.email !== undefined, {
+    message: 'Informe ao menos "name" ou "email" para atualizar.',
+  });
+
+export const changePasswordBodySchema = z
+  .object({
+    currentPassword: z
+      .string()
+      .min(1, 'Senha atual é obrigatória.')
+      .max(128),
+    newPassword: z
+      .string()
+      .min(8, 'Nova senha deve ter no mínimo 8 caracteres.')
+      .max(128, 'Nova senha deve ter no máximo 128 caracteres.'),
+  })
+  .strict();
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type LoginBody = z.infer<typeof loginBodySchema>;
+export type UpdateMeBody = z.infer<typeof updateMeBodySchema>;
+export type ChangePasswordBody = z.infer<typeof changePasswordBodySchema>;

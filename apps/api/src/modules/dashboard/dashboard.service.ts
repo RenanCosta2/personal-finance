@@ -1,5 +1,6 @@
 import type {
   PaymentMethod,
+  Prisma,
   StatementStatus,
   TransactionType,
 } from '@prisma/client';
@@ -20,8 +21,18 @@ import { materializeUserRecurrences } from '../recurrences/recurrences.service.j
 import type {
   DashboardCashflowQuery,
   DashboardDateMode,
+  DashboardStatus,
   DashboardSummaryQuery,
 } from './dashboard.schemas.js';
+
+export interface DashboardAppliedFiltersDto {
+  types: TransactionType[];
+  statuses: DashboardStatus[];
+  categoryIds: string[];
+  accountIds: string[];
+  creditCardIds: string[];
+  paymentMethods: PaymentMethod[];
+}
 
 export interface CategoryBreakdownItemDto {
   categoryId: string;
@@ -81,6 +92,7 @@ export interface DashboardSummaryDto {
   incomesByCategory: CategoryBreakdownItemDto[];
   statements: DashboardStatementItemDto[];
   upcomingPending: DashboardUpcomingPendingItemDto[];
+  appliedFilters: DashboardAppliedFiltersDto;
 }
 
 export interface CashflowMonthPointDto {
@@ -95,6 +107,49 @@ export interface CashflowMonthPointDto {
 export interface DashboardCashflowDto {
   dateMode: DashboardDateMode;
   series: CashflowMonthPointDto[];
+  appliedFilters: DashboardAppliedFiltersDto;
+}
+
+function buildAppliedFilters(query: {
+  types?: TransactionType[];
+  statuses?: DashboardStatus[];
+  categoryIds?: string[];
+  accountIds?: string[];
+  creditCardIds?: string[];
+  paymentMethods?: PaymentMethod[];
+}): DashboardAppliedFiltersDto {
+  return {
+    types: query.types ?? [],
+    statuses: query.statuses ?? [],
+    categoryIds: query.categoryIds ?? [],
+    accountIds: query.accountIds ?? [],
+    creditCardIds: query.creditCardIds ?? [],
+    paymentMethods: query.paymentMethods ?? [],
+  };
+}
+
+function buildDashboardTransactionFilters(
+  applied: DashboardAppliedFiltersDto,
+): Prisma.TransactionWhereInput {
+  return {
+    status:
+      applied.statuses.length > 0
+        ? { in: applied.statuses }
+        : { not: 'CANCELLED' },
+    ...(applied.types.length > 0 ? { type: { in: applied.types } } : {}),
+    ...(applied.categoryIds.length > 0
+      ? { categoryId: { in: applied.categoryIds } }
+      : {}),
+    ...(applied.accountIds.length > 0
+      ? { accountId: { in: applied.accountIds } }
+      : {}),
+    ...(applied.creditCardIds.length > 0
+      ? { creditCardId: { in: applied.creditCardIds } }
+      : {}),
+    ...(applied.paymentMethods.length > 0
+      ? { paymentMethod: { in: applied.paymentMethods } }
+      : {}),
+  };
 }
 
 function buildCategoryBreakdown(
@@ -147,6 +202,9 @@ export async function getDashboardSummary(
     enforceMaxLimit: false,
   });
 
+  const appliedFilters = buildAppliedFilters(query);
+  const transactionFilters = buildDashboardTransactionFilters(appliedFilters);
+
   const dateFilter = {
     gte: range.from,
     lte: range.to,
@@ -157,7 +215,7 @@ export async function getDashboardSummary(
       where: {
         userId,
         deletedAt: null,
-        status: { not: 'CANCELLED' },
+        ...transactionFilters,
         ...(dateMode === 'occurred'
           ? { occurredOn: dateFilter }
           : { settlementOn: dateFilter }),
@@ -178,6 +236,9 @@ export async function getDashboardSummary(
       where: {
         userId,
         dueOn: dateFilter,
+        ...(appliedFilters.creditCardIds.length > 0
+          ? { creditCardId: { in: appliedFilters.creditCardIds } }
+          : {}),
       },
       include: {
         creditCard: {
@@ -365,6 +426,7 @@ export async function getDashboardSummary(
     incomesByCategory: buildCategoryBreakdown(incomeCategories, incomeTotal),
     statements: statementItems,
     upcomingPending: pendingItems,
+    appliedFilters,
   };
 }
 
@@ -389,6 +451,9 @@ export async function getDashboardCashflow(
     enforceMaxLimit: false,
   });
 
+  const appliedFilters = buildAppliedFilters(query);
+  const transactionFilters = buildDashboardTransactionFilters(appliedFilters);
+
   const dateFilter = {
     gte: firstRange.from,
     lte: lastRange.to,
@@ -398,7 +463,7 @@ export async function getDashboardCashflow(
     where: {
       userId,
       deletedAt: null,
-      status: { not: 'CANCELLED' },
+      ...transactionFilters,
       ...(dateMode === 'occurred'
         ? { occurredOn: dateFilter }
         : { settlementOn: dateFilter }),
@@ -472,5 +537,6 @@ export async function getDashboardCashflow(
   return {
     dateMode,
     series,
+    appliedFilters,
   };
 }
