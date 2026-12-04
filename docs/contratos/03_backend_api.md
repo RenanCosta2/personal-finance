@@ -1301,3 +1301,84 @@ Soft delete (`deletedAt`).
 | Testes Unitários | `npm test` | **37/37 aprovados** (27 anteriores + 10 de `goals-wishlist`) |
 | Testes de Integração (PostgreSQL real) | `npm test` | **16/16 aprovados** (12 anteriores + 4 da Fase 2: `initial-balance`/`netWorth`, Metas, Wishlist + anti-IDOR, Calendário Unificado) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 9. Atualizações Onda 4 (Recuperação de Senha & Hardening Cloud)
+
+Todas as adições da Onda 4 são **100% aditivas e retrocompatíveis**, operando sobre a migration `20261204164820_phase3_password_reset_tokens`.
+
+### 9.1 Endpoints de Recuperação de Senha (`/api/v1/auth`)
+
+#### `POST /api/v1/auth/forgot-password` (Público · Rate limit: 10 req/min)
+Solicita o envio de e-mail transacional com link de redefinição de senha (`/reset-password?token=...`).
+- **Segurança & Anti-enumeração:** retorna **sempre `200 OK`** com a mesma mensagem neutra independentemente de o e-mail estar cadastrado ou ativo.
+- Para usuários ativos: invalida atomicamente tokens anteriores não utilizados, persiste **apenas SHA-256** do novo token em `password_reset_tokens` com expiração de `PASSWORD_RESET_TTL_MINUTES` (padrão `30` minutos), grava auditoria `PASSWORD_RESET_REQUESTED` e dispara e-mail via `EMAIL_PROVIDER` (`console` em dev/test ou `resend` em produção).
+
+- **Request JSON:**
+```json
+{
+  "email": "maria@exemplo.com"
+}
+```
+- **Response `200 OK`:**
+```json
+{
+  "message": "Se o e-mail estiver cadastrado, enviaremos um link para redefinição de senha."
+}
+```
+
+#### `POST /api/v1/auth/reset-password` (Público · Rate limit: 10 req/min · Enviar `credentials: 'include'`)
+Valida o token único recebido no link, redefine a senha com **Argon2id**, consome o token atomicamente (`updateMany WHERE usedAt IS NULL AND expiresAt > NOW()`), **revoga todos os `refresh_tokens` ativos do usuário**, limpa eventual cookie `refresh_token` e grava auditoria `PASSWORD_RESET_COMPLETED`.
+
+- **Request JSON:**
+```json
+{
+  "token": "a1b2c3d4e5f6...",
+  "newPassword": "NovaSenhaForte#2027"
+}
+```
+- **Response `200 OK`:**
+```json
+{
+  "message": "Senha redefinida com sucesso. Faça login com sua nova senha."
+}
+```
+- **Response `400 VALIDATION_ERROR` (token inexistente, já usado, substituído ou expirado):**
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Link de recuperação inválido ou expirado. Solicite um novo link.",
+    "details": []
+  }
+}
+```
+
+> **Nota para o Frontend (Onda 4):** criar rotas públicas `/forgot-password` (formulário de e-mail exibindo a mensagem neutra de sucesso) e `/reset-password` (lendo `?token=` da query string, exibindo formulário de nova senha e confirmação, redirecionando para `/login` após `200 OK`).
+
+### 9.2 Novas Variáveis de Ambiente e Hardening Cloud
+
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `APP_WEB_URL` | `http://localhost:5173` | URL base da SPA usada para compor o link `${APP_WEB_URL}/reset-password?token=...`. |
+| `EMAIL_PROVIDER` | `console` | Provedor de e-mail: `console` (dev/test) ou `resend` (produção). |
+| `RESEND_API_KEY` | *(opcional)* | Chave de API do Resend (**obrigatória** quando `EMAIL_PROVIDER=resend`). |
+| `EMAIL_FROM` | `Financas Pessoais <onboarding@resend.dev>` | Remetente exibido nos e-mails transacionais. |
+| `PASSWORD_RESET_TTL_MINUTES` | `30` | Validade do link de redefinição (`5..120` minutos). |
+| `COOKIE_SAME_SITE` | `lax` | `lax` (mesmo domínio raiz / local) ou `none` (Frontend e API em domínios diferentes; força `Secure=true`). |
+| `TRUST_PROXY` | `false` | Habilita `trustProxy` no Fastify (`true` obrigatório atrás de Render/Railway/Fly.io). |
+
+- **Redação de Logs:** adicionados `*.newPassword` e `*.currentPassword` ao `logger.redact.paths`.
+- **Limpeza de Cookies:** `reply.clearCookie` em `/refresh`, `/logout` e `/reset-password` agora envia explicitamente `path`, `sameSite` e `secure` idênticos aos de emissão.
+- **Guia de Produção:** ver `docs/deploy_cloud.md` (Supabase/Neon + Resend + Render/Railway/Fly.io + Vercel/Cloudflare Pages).
+
+### 9.3 Resultado das Validações Executadas (Onda 4)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **37/37 aprovados** |
+| Testes de Integração (PostgreSQL real) | `npm test` | **18/18 aprovados** (16 anteriores + 2 da Onda 4: anti-enumeração, invalidação de token anterior, uso único, revogação de sessões e login com nova senha) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
