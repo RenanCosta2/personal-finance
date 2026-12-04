@@ -937,3 +937,367 @@ Altera a senha com Argon2id, **revoga todos os refresh tokens ativos** do usuár
 | Testes Unitários | `npm test` | **27/27 aprovados** (23 da Fase 1 + 4 de `csvOrArraySchema`) |
 | Testes de Integração (PostgreSQL real) | `npm test` | **12/12 aprovados** (8 da Fase 1 + 4 da Onda 2: multi-filtros/summary, filtros dashboard, `PATCH /auth/me`, `POST /auth/change-password`) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 8. Atualizações Fase 2 / Onda 3 (Patrimônio, Metas, Lista de Desejos & Calendário Unificado)
+
+Todas as evoluções da Fase 2 / Onda 3 são **100% aditivas e retrocompatíveis**, operando sobre a migration `20261204153540_phase2_goals_wishlist_balance`.
+
+### 8.1 Novos Enums da Fase 2 (JSON)
+
+| Enum | Valores Literais |
+|---|---|
+| `GoalType` | `MONTHLY_SAVINGS`, `MONTHLY_SPENDING_CAP`, `LONG_TERM_SAVINGS` |
+| `GoalStatus` | `ACTIVE`, `COMPLETED`, `ARCHIVED` |
+| `WishlistPriority` | `LOW`, `MEDIUM`, `HIGH` |
+| `WishlistStatus` | `WANTING`, `PURCHASED`, `DISCARDED` |
+| `WishlistTrafficLight` | `GREEN`, `YELLOW`, `RED` |
+| `CalendarEventKind` | `TRANSACTION`, `STATEMENT_DUE`, `STATEMENT_CLOSING` |
+
+### 8.2 Patrimônio / Saldo Inicial (`UserDto`, `PUT /auth/me/initial-balance` e `Dashboard.netWorth`)
+
+#### Campos Aditivos em `UserDto`
+Todos os endpoints de Auth que retornam `user` (`register`, `login`, `refresh`, `GET /auth/me`, `PATCH /auth/me`, `POST /auth/change-password`, `PUT /auth/me/initial-balance`) passam a incluir:
+
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Maria Silva",
+    "email": "maria@exemplo.com",
+    "role": "USER",
+    "initialBalanceCents": 100000,
+    "initialBalanceOn": "2026-04-01",
+    "createdAt": "2026-05-01T12:00:00.000Z"
+  }
+}
+```
+
+#### `PUT /api/v1/auth/me/initial-balance` (Autenticado)
+Define ou remove o saldo inicial do usuário. Aceita `0` e valores negativos (cheque especial). Exige paridade estrita: ambos preenchidos ou ambos `null` (caso contrário retorna `400 VALIDATION_ERROR`). Grava auditoria `UPDATE_INITIAL_BALANCE`.
+
+- **Request JSON (definir):**
+```json
+{
+  "initialBalanceCents": 100000,
+  "initialBalanceOn": "2026-04-01"
+}
+```
+- **Request JSON (remover):**
+```json
+{
+  "initialBalanceCents": null,
+  "initialBalanceOn": null
+}
+```
+- **Response `200 OK`:** `{ "user": { ...UserDto } }`.
+
+#### Novo Bloco `netWorth` em `GET /api/v1/dashboard/summary`
+Retorna `null` se o usuário não tiver saldo inicial configurado. Quando configurado, é calculado em `BigInt` sobre o patrimônio global do usuário (Regime de Caixa `settlementOn >= initialBalanceOn`, ignorando `CANCELLED` e filtros parciais do dashboard):
+
+```json
+{
+  "netWorth": {
+    "initialBalanceCents": 100000,
+    "initialBalanceOn": "2026-04-01",
+    "currentBalanceCents": 650000,
+    "periodEndConfirmedBalanceCents": 250000,
+    "periodEndProjectedBalanceCents": 220000
+  }
+}
+```
+
+### 8.3 Metas Financeiras (`/api/v1/goals`) — Autenticado
+
+#### `GET /api/v1/goals`
+- **Query Params (opcionais):** `type` (`GoalType`), `status` (`GoalStatus`), `includeArchived` (`boolean`, default `false`).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "g1111111-2222-3333-4444-555555555555",
+      "type": "MONTHLY_SAVINGS",
+      "status": "ACTIVE",
+      "name": "Economia Padrão",
+      "targetAmountCents": 150000,
+      "currentAmountCents": 0,
+      "currency": "BRL",
+      "referenceYear": null,
+      "referenceMonth": null,
+      "targetOn": null,
+      "notes": null,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `GET /api/v1/goals/overview`
+- **Query Params:** `month` (`YYYY-MM`, default mês UTC atual).
+- Materializa recorrências até o fim do mês, aplica precedência obrigatória (**override mensal ativo** → **meta padrão ativa**) e retorna o panorama mensal + metas de longo prazo enriquecidas.
+- **Response `200 OK`:**
+```json
+{
+  "month": "2026-05",
+  "monthlyFlow": {
+    "incomeConfirmedCents": 500000,
+    "incomePendingCents": 0,
+    "incomeTotalCents": 500000,
+    "expenseConfirmedCents": 200000,
+    "expensePendingCents": 0,
+    "expenseTotalCents": 200000,
+    "confirmedSavingsCents": 300000,
+    "projectedSavingsCents": 300000,
+    "undefinedPendingCount": 0,
+    "availableForWishlistCents": 50000
+  },
+  "monthlySavings": {
+    "goal": { /* FinancialGoalDto */ },
+    "isDefault": false,
+    "targetAmountCents": 250000,
+    "projectedSavingsCents": 300000,
+    "percentage": 120,
+    "remainingToGoalCents": 0,
+    "isOnTrack": true
+  },
+  "monthlySpendingCap": null,
+  "longTermGoals": [
+    {
+      "id": "g2222222-2222-3333-4444-555555555555",
+      "type": "LONG_TERM_SAVINGS",
+      "status": "ACTIVE",
+      "name": "Reserva de Emergência",
+      "targetAmountCents": 100000,
+      "currentAmountCents": 40000,
+      "currency": "BRL",
+      "referenceYear": null,
+      "referenceMonth": null,
+      "targetOn": "2026-11-01",
+      "notes": null,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z",
+      "remainingAmountCents": 60000,
+      "progressPercentage": 40,
+      "monthsRemaining": 6,
+      "suggestedMonthlyContributionCents": 10000
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/goals`
+- **Request JSON (meta mensal padrão ou override):**
+```json
+{
+  "type": "MONTHLY_SAVINGS",
+  "name": "Economia Especial Maio",
+  "targetAmountCents": 250000,
+  "referenceYear": 2026,
+  "referenceMonth": 5,
+  "replaceExisting": true
+}
+```
+- **Request JSON (meta de longo prazo):**
+```json
+{
+  "type": "LONG_TERM_SAVINGS",
+  "name": "Reserva de Emergência",
+  "targetAmountCents": 100000,
+  "currentAmountCents": 40000,
+  "targetOn": "2026-11-01",
+  "notes": "Meta de 6 meses de custo fixo"
+}
+```
+- **Regras:** `LONG_TERM_SAVINGS` exige `targetOn` e proíbe `referenceYear/Month`. Metas mensais proíbem `targetOn` e exigem par `(referenceYear, referenceMonth)` ou ambos nulos. Se já houver meta mensal ativa conflitante e `replaceExisting` for `false`, retorna `409 CONFLICT`; se `replaceExisting: true`, arquiva a anterior atomicamente antes de criar.
+- **Response `201 Created`:** `{ "data": { ...FinancialGoalDto } }`.
+
+#### `PATCH /api/v1/goals/:id`
+- **Request JSON (opcionais):** `name`, `targetAmountCents`, `currentAmountCents`, `targetOn`, `status`, `notes`.
+- **Response `200 OK`:** `{ "data": { ...FinancialGoalDto } }`.
+
+#### `POST /api/v1/goals/:id/contribute`
+Registra aporte (`deltaCents > 0`) ou retirada (`deltaCents < 0`) em meta `LONG_TERM_SAVINGS` não arquivada. Impede saldo negativo (`400 VALIDATION_ERROR`) e atualiza automaticamente `status` entre `ACTIVE` e `COMPLETED`.
+- **Request JSON:**
+```json
+{
+  "deltaCents": 60000
+}
+```
+- **Response `200 OK`:** `{ "data": { ...FinancialGoalDto } }`.
+
+#### `DELETE /api/v1/goals/:id`
+Soft delete (`deletedAt` + `status = 'ARCHIVED'`).
+- **Response:** `204 No Content`.
+
+### 8.4 Lista de Desejos (`/api/v1/wishlist`) — Autenticado
+
+#### `GET /api/v1/wishlist`
+- **Query Params (opcionais):** `month` (`YYYY-MM`, default mês UTC atual), `status` (`WishlistStatus`), `priority` (`WishlistPriority`).
+- Ordenado por `status` (`WANTING` → `PURCHASED` → `DISCARDED`), `priority` (`HIGH` → `MEDIUM` → `LOW`) e `createdAt` desc.
+- **Response `200 OK`:**
+```json
+{
+  "context": {
+    "month": "2026-05",
+    "availableForWishlistCents": 100000,
+    "monthlySavingsTargetCents": null,
+    "monthlySpendingCapCents": null,
+    "undefinedPendingCount": 1
+  },
+  "data": [
+    {
+      "id": "w1111111-2222-3333-4444-555555555555",
+      "name": "Teclado Mecânico",
+      "priceCents": 50000,
+      "plannedInstallments": 1,
+      "currency": "BRL",
+      "priority": "HIGH",
+      "status": "WANTING",
+      "targetMonth": "2026-05",
+      "url": "https://loja.exemplo.com/teclado",
+      "notes": null,
+      "purchasedAt": null,
+      "purchasedTransactionId": null,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z",
+      "viability": {
+        "monthlyImpactCents": 50000,
+        "remainingAfterPurchaseCents": 50000,
+        "remainingMarginPercent": 50,
+        "trafficLight": "GREEN",
+        "reason": "Cabe com folga na meta do mês (>= 30% de margem restante).",
+        "hasUndefinedPendingWarning": true
+      }
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/wishlist`
+- **Request JSON:**
+```json
+{
+  "name": "Teclado Mecânico",
+  "priceCents": 50000,
+  "plannedInstallments": 1,
+  "priority": "HIGH",
+  "targetMonth": "2026-05",
+  "url": "https://loja.exemplo.com/teclado",
+  "notes": "Switch tátil"
+}
+```
+- **Response `201 Created`:** `{ "data": { ...WishlistItemDto } }`.
+
+#### `PATCH /api/v1/wishlist/:id`
+- **Request JSON (opcionais):** `name`, `priceCents`, `plannedInstallments`, `priority`, `status`, `targetMonth`, `url`, `notes`.
+- **Regra de integridade:** ao mudar `status` para `WANTING` ou `DISCARDED`, `purchasedAt` e `purchasedTransactionId` são limpos (`null`) automaticamente; ao mudar para `PURCHASED`, `purchasedAt` é preenchido.
+- **Response `200 OK`:** `{ "data": { ...WishlistItemDto } }`.
+
+#### `POST /api/v1/wishlist/:id/purchase`
+Marca item como `PURCHASED`, define `purchasedAt = now` e opcionalmente vincula a uma transação ativa do usuário (validada anti-IDOR).
+- **Request JSON (opcional):**
+```json
+{
+  "purchasedTransactionId": "9f1e2d3c-4b5a-6789-abcd-ef0123456789"
+}
+```
+- **Response `200 OK`:** `{ "data": { ...WishlistItemDto } }`.
+
+#### `DELETE /api/v1/wishlist/:id`
+Soft delete (`deletedAt`).
+- **Response:** `204 No Content`.
+
+### 8.5 Calendário Financeiro Unificado (`/api/v1/calendar`) — Autenticado
+
+#### `GET /api/v1/calendar`
+- **Query Params:** `month` (`YYYY-MM`, default mês UTC atual).
+- Materializa recorrências ativas até o fim do mês e agrupa por dia (`days`, ordenado cronologicamente) transações (`TRANSACTION`), vencimentos de faturas (`STATEMENT_DUE`) e fechamentos de faturas (`STATEMENT_CLOSING`).
+- **Response `200 OK`:**
+```json
+{
+  "summary": {
+    "month": "2026-05",
+    "from": "2026-05-01",
+    "to": "2026-05-31",
+    "totalEvents": 4,
+    "pendingCount": 1,
+    "undefinedAmountCount": 1,
+    "statementsDueCount": 1,
+    "incomeTotalCents": 0,
+    "expenseTotalCents": 45000
+  },
+  "days": [
+    {
+      "date": "2026-05-10",
+      "incomeTotalCents": 0,
+      "expenseTotalCents": 0,
+      "hasPending": false,
+      "hasUndefinedAmount": false,
+      "events": [
+        {
+          "kind": "STATEMENT_CLOSING",
+          "id": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+          "statementId": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+          "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+          "cardName": "Cartão Calendário",
+          "date": "2026-05-10",
+          "dueOn": "2026-05-17",
+          "status": "OPEN",
+          "totalAmountCents": 45000,
+          "itemsCount": 1
+        }
+      ]
+    },
+    {
+      "date": "2026-05-17",
+      "incomeTotalCents": 0,
+      "expenseTotalCents": 45000,
+      "hasPending": false,
+      "hasUndefinedAmount": false,
+      "events": [
+        {
+          "kind": "TRANSACTION",
+          "id": "9f1e2d3c-4b5a-6789-abcd-ef0123456789",
+          "date": "2026-05-17",
+          "type": "EXPENSE",
+          "status": "CONFIRMED",
+          "description": "Compra Cartão",
+          "amountCents": 45000,
+          "paymentMethod": "CREDIT",
+          "category": { /* CategorySummaryDto */ },
+          "account": null,
+          "creditCard": { /* CreditCardSummaryDto */ },
+          "isRecurrent": false,
+          "installmentNumber": null,
+          "totalInstallments": null
+        },
+        {
+          "kind": "STATEMENT_DUE",
+          "id": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+          "statementId": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+          "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+          "cardName": "Cartão Calendário",
+          "date": "2026-05-17",
+          "closingOn": "2026-05-10",
+          "status": "OPEN",
+          "totalAmountCents": 45000,
+          "itemsCount": 1
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 8.6 Resultado das Validações Executadas (Fase 2 / Onda 3)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **37/37 aprovados** (27 anteriores + 10 de `goals-wishlist`) |
+| Testes de Integração (PostgreSQL real) | `npm test` | **16/16 aprovados** (12 anteriores + 4 da Fase 2: `initial-balance`/`netWorth`, Metas, Wishlist + anti-IDOR, Calendário Unificado) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
