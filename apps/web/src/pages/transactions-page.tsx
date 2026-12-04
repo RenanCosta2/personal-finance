@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Layers,
+  Loader2,
   Pencil,
   Plus,
   RotateCcw,
@@ -20,8 +21,10 @@ import {
   ConfirmTransactionModal,
   type ConfirmableTransaction,
 } from '@/components/transactions/confirm-transaction-modal';
-import { InstallmentModal } from '@/components/transactions/installment-modal';
-import { TransactionModal } from '@/components/transactions/transaction-modal';
+import {
+  TransactionModal,
+  type TransactionModalTab,
+} from '@/components/transactions/transaction-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -101,8 +104,8 @@ export function TransactionsPage() {
 
   // Modals state
   const [txModalOpen, setTxModalOpen] = useState(false);
+  const [txModalTab, setTxModalTab] = useState<TransactionModalTab>('simple');
   const [editingTx, setEditingTx] = useState<TransactionDto | null>(null);
-  const [installmentModalOpen, setInstallmentModalOpen] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
   const [cancelTarget, setCancelTarget] = useState<TransactionDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TransactionDto | null>(null);
@@ -154,6 +157,10 @@ export function TransactionsPage() {
 
   const items = transactionsQuery.data?.data ?? [];
   const meta = transactionsQuery.data?.meta;
+  const isInitialLoading = transactionsQuery.isPending && !transactionsQuery.data;
+  const isUpdating =
+    Boolean(transactionsQuery.data) &&
+    (transactionsQuery.isPlaceholderData || transactionsQuery.isFetching);
 
   const hasActiveFilters = Boolean(
     debouncedSearch ||
@@ -212,12 +219,27 @@ export function TransactionsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Indicador discreto de atualização */}
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+        {isUpdating && (
+          <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
+        )}
+      </div>
+
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
-            Movimentações
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
+              Movimentações
+            </h1>
+            {isUpdating && (
+              <Loader2
+                className="h-4 w-4 animate-spin text-[var(--primary)]"
+                aria-label="Atualizando movimentações"
+              />
+            )}
+          </div>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
             Gerencie receitas, despesas, parcelas no cartão e lançamentos previstos.
           </p>
@@ -226,7 +248,11 @@ export function TransactionsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
-            onClick={() => setInstallmentModalOpen(true)}
+            onClick={() => {
+              setEditingTx(null);
+              setTxModalTab('installment');
+              setTxModalOpen(true);
+            }}
           >
             <Layers className="h-4 w-4" />
             Compra Parcelada
@@ -234,6 +260,7 @@ export function TransactionsPage() {
           <Button
             onClick={() => {
               setEditingTx(null);
+              setTxModalTab('simple');
               setTxModalOpen(true);
             }}
           >
@@ -386,7 +413,7 @@ export function TransactionsPage() {
       </Card>
 
       {/* Listing */}
-      {transactionsQuery.isLoading ? (
+      {isInitialLoading ? (
         <Card className="p-4 space-y-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-12 w-full" />
@@ -411,6 +438,7 @@ export function TransactionsPage() {
                 size="sm"
                 onClick={() => {
                   setEditingTx(null);
+                  setTxModalTab('simple');
                   setTxModalOpen(true);
                 }}
               >
@@ -421,7 +449,12 @@ export function TransactionsPage() {
           }
         />
       ) : (
-        <>
+        <div
+          className={cn(
+            'space-y-4 transition-opacity duration-200',
+            isUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
           {/* Desktop Table */}
           <Card className="hidden md:block overflow-hidden">
             <Table>
@@ -739,7 +772,7 @@ export function TransactionsPage() {
               </div>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Modals */}
@@ -750,11 +783,7 @@ export function TransactionsPage() {
           setEditingTx(null);
         }}
         transaction={editingTx}
-      />
-
-      <InstallmentModal
-        open={installmentModalOpen}
-        onClose={() => setInstallmentModalOpen(false)}
+        initialTab={txModalTab}
       />
 
       <ConfirmTransactionModal

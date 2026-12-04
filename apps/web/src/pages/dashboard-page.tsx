@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
+  Loader2,
   PieChart as PieChartIcon,
   TrendingUp,
   Wallet,
@@ -17,9 +18,11 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  LabelList,
   Line,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -54,6 +57,7 @@ import {
   formatYearMonthShort,
   getCurrentYearMonth,
   PAYMENT_METHOD_LABELS,
+  shiftYearMonth,
   STATEMENT_STATUS_LABELS,
 } from '@/lib/format';
 import { DynamicCategoryIcon } from '@/lib/icons';
@@ -66,19 +70,40 @@ function getStatementBadgeVariant(status: StatementStatus) {
   return 'info';
 }
 
+function formatChartDataLabel(value: unknown): string {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num === 0) return '';
+  return formatCurrencyCompact(num);
+}
+
 export function DashboardPage() {
   const { theme } = useTheme();
   const [month, setMonth] = useState<string>(getCurrentYearMonth);
   const [dateMode, setDateMode] = useState<DateMode>('settlement');
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
 
+  const cashflowEndMonth = useMemo(() => shiftYearMonth(month, 3), [month]);
+  const selectedMonthLabel = useMemo(() => formatYearMonthShort(month), [month]);
+
   const summaryQuery = useDashboardSummary(month, dateMode);
-  const cashflowQuery = useDashboardCashflow(6, month, dateMode);
+  const cashflowQuery = useDashboardCashflow(7, cashflowEndMonth, dateMode);
 
   const summary = summaryQuery.data;
+  const isInitialSummaryLoading = summaryQuery.isPending && !summary;
+  const isSummaryUpdating =
+    Boolean(summary) && (summaryQuery.isPlaceholderData || summaryQuery.isFetching);
+
+  const isInitialCashflowLoading = cashflowQuery.isPending && !cashflowQuery.data;
+  const isCashflowUpdating =
+    Boolean(cashflowQuery.data) &&
+    (cashflowQuery.isPlaceholderData || cashflowQuery.isFetching);
+
+  const isAnyUpdating = isSummaryUpdating || isCashflowUpdating;
+
   const cashflowSeries = useMemo(() => {
     const series = cashflowQuery.data?.series ?? [];
     return series.map((point) => ({
+      month: point.month,
       monthLabel: formatYearMonthShort(point.month),
       receitasCents: point.incomeConfirmedCents + point.incomePendingCents,
       despesasCents: point.expenseConfirmedCents + point.expensePendingCents,
@@ -102,14 +127,31 @@ export function DashboardPage() {
     return summary?.upcomingPending.find((item) => item.amountCents === null) ?? null;
   }, [summary]);
 
+  const closeConfirmModal = useCallback(() => setConfirmTarget(null), []);
+
   return (
     <div className="space-y-6">
+      {/* Indicador discreto de atualização sem saltos de layout */}
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+        {isAnyUpdating && (
+          <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
+        )}
+      </div>
+
       {/* Header & Controls */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
-            Dashboard Mensal
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
+              Dashboard Mensal
+            </h1>
+            {isAnyUpdating && (
+              <Loader2
+                className="h-4 w-4 animate-spin text-[var(--primary)]"
+                aria-label="Atualizando dados"
+              />
+            )}
+          </div>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
             {dateMode === 'settlement'
               ? 'Visão por data de liquidação / vencimento da fatura (Regime de Caixa).'
@@ -127,7 +169,10 @@ export function DashboardPage() {
       {summary && summary.totals.undefinedPendingCount > 0 && (
         <div
           role="status"
-          className="flex flex-col gap-3 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+          className={cn(
+            'flex flex-col gap-3 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between transition-opacity duration-200',
+            isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+          )}
         >
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--pending)]" />
@@ -164,8 +209,13 @@ export function DashboardPage() {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {summaryQuery.isLoading ? (
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 transition-opacity duration-200',
+          isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+        )}
+      >
+        {isInitialSummaryLoading ? (
           Array.from({ length: 4 }).map((_, idx) => (
             <Card key={idx} className="p-5 space-y-3">
               <Skeleton className="h-4 w-28" />
@@ -276,13 +326,18 @@ export function DashboardPage() {
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Fluxo de Caixa (Últimos 6 meses) */}
-        <Card className="xl:col-span-7">
+        {/* Fluxo de Caixa (M-3 até M+3) */}
+        <Card
+          className={cn(
+            'xl:col-span-7 transition-opacity duration-200',
+            isCashflowUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
           <CardHeader className="flex-row items-center justify-between space-y-0">
             <div>
-              <CardTitle>Fluxo de Caixa (Últimos 6 meses)</CardTitle>
+              <CardTitle>Fluxo de Caixa</CardTitle>
               <CardDescription>
-                Comparativo de receitas, despesas e evolução do saldo projetado
+                3 meses anteriores, mês selecionado e 3 meses futuros
               </CardDescription>
             </div>
             <div className="hidden sm:flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
@@ -310,12 +365,12 @@ export function DashboardPage() {
             </div>
           </CardHeader>
           <CardContent className="pt-2">
-            {cashflowQuery.isLoading ? (
+            {isInitialCashflowLoading ? (
               <Skeleton className="h-72 w-full" />
             ) : cashflowSeries.length === 0 ? (
               <EmptyState
                 title="Sem dados de fluxo de caixa"
-                description="Registre receitas e despesas para visualizar a evolução dos últimos 6 meses."
+                description="Registre receitas, despesas ou recorrências para visualizar o fluxo passado e futuro."
                 className="h-72"
               />
             ) : (
@@ -323,7 +378,8 @@ export function DashboardPage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={cashflowSeries}
-                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                    margin={{ top: 28, right: 12, left: 4, bottom: 0 }}
+                    barGap={4}
                   >
                     <CartesianGrid
                       strokeDasharray="3 3"
@@ -332,9 +388,24 @@ export function DashboardPage() {
                     />
                     <XAxis
                       dataKey="monthLabel"
-                      tick={{ fill: chartColors.axis, fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
+                      tick={(props: { x?: number | string; y?: number | string; payload?: { value?: string } }) => {
+                        const label = props.payload?.value ?? '';
+                        const isSelected = label === selectedMonthLabel;
+                        return (
+                          <text
+                            x={Number(props.x ?? 0)}
+                            y={Number(props.y ?? 0) + 12}
+                            textAnchor="middle"
+                            fontSize={11}
+                            fontWeight={isSelected ? 600 : 400}
+                            fill={isSelected ? chartColors.balance : chartColors.axis}
+                          >
+                            {label}
+                          </text>
+                        );
+                      }}
                     />
                     <YAxis
                       tick={{ fill: chartColors.axis, fontSize: 11 }}
@@ -343,14 +414,32 @@ export function DashboardPage() {
                       width={68}
                       tickFormatter={(val: number) => formatCurrencyCompact(val)}
                     />
+                    <ReferenceLine
+                      x={selectedMonthLabel}
+                      stroke={chartColors.balance}
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
+                      strokeOpacity={0.65}
+                    />
                     <Tooltip
-                      cursor={{ fill: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
+                      cursor={{
+                        fill:
+                          theme === 'dark'
+                            ? 'rgba(255,255,255,0.04)'
+                            : 'rgba(15,23,42,0.04)',
+                      }}
                       content={({ active, payload, label }) => {
                         if (!active || !payload || payload.length === 0) return null;
+                        const isSelected = label === selectedMonthLabel;
                         return (
                           <div className="rounded-xl border border-[var(--chart-tooltip-border)] bg-[var(--chart-tooltip-bg)] px-3.5 py-2.5 text-xs shadow-[var(--shadow-md)]">
                             <p className="mb-1.5 font-semibold text-[var(--text)]">
                               {label}
+                              {isSelected && (
+                                <span className="ml-1.5 text-[10px] font-medium text-[var(--primary)]">
+                                  (Selecionado)
+                                </span>
+                              )}
                             </p>
                             <div className="space-y-1 tabular-nums">
                               {payload.map((entry) => (
@@ -380,15 +469,41 @@ export function DashboardPage() {
                       name="Receitas"
                       fill={chartColors.income}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={26}
-                    />
+                      maxBarSize={24}
+                      animationDuration={280}
+                    >
+                      <LabelList
+                        dataKey="receitasCents"
+                        position="top"
+                        offset={6}
+                        formatter={formatChartDataLabel}
+                        style={{
+                          fill: chartColors.income,
+                          fontSize: 11,
+                          fontWeight: 500,
+                        }}
+                      />
+                    </Bar>
                     <Bar
                       dataKey="despesasCents"
                       name="Despesas"
                       fill={chartColors.expense}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={26}
-                    />
+                      maxBarSize={24}
+                      animationDuration={280}
+                    >
+                      <LabelList
+                        dataKey="despesasCents"
+                        position="top"
+                        offset={6}
+                        formatter={formatChartDataLabel}
+                        style={{
+                          fill: chartColors.expense,
+                          fontSize: 11,
+                          fontWeight: 500,
+                        }}
+                      />
+                    </Bar>
                     <Line
                       type="monotone"
                       dataKey="saldoCents"
@@ -397,6 +512,7 @@ export function DashboardPage() {
                       strokeWidth={2.25}
                       dot={{ r: 3.5, fill: chartColors.balance, strokeWidth: 0 }}
                       activeDot={{ r: 5 }}
+                      animationDuration={280}
                     />
                   </ComposedChart>
                 </ResponsiveContainer>
@@ -406,7 +522,12 @@ export function DashboardPage() {
         </Card>
 
         {/* Despesas por Categoria */}
-        <Card className="xl:col-span-5">
+        <Card
+          className={cn(
+            'xl:col-span-5 transition-opacity duration-200',
+            isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
           <CardHeader>
             <CardTitle>Despesas por Categoria</CardTitle>
             <CardDescription>
@@ -414,7 +535,7 @@ export function DashboardPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-1">
-            {summaryQuery.isLoading ? (
+            {isInitialSummaryLoading ? (
               <Skeleton className="h-72 w-full" />
             ) : !summary || summary.expensesByCategory.length === 0 ? (
               <EmptyState
@@ -438,6 +559,7 @@ export function DashboardPage() {
                         outerRadius={76}
                         paddingAngle={2}
                         stroke="none"
+                        animationDuration={280}
                       >
                         {summary.expensesByCategory.map((item) => (
                           <Cell
@@ -503,7 +625,12 @@ export function DashboardPage() {
       </div>
 
       {/* Bottom Widgets: Statements + Upcoming Pending */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-6 lg:grid-cols-12 transition-opacity duration-200',
+          isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+        )}
+      >
         {/* Faturas com Vencimento no Mês */}
         <Card className="lg:col-span-5">
           <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -519,7 +646,7 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent className="space-y-3">
-            {summaryQuery.isLoading ? (
+            {isInitialSummaryLoading ? (
               Array.from({ length: 2 }).map((_, i) => (
                 <Skeleton key={i} className="h-16 w-full" />
               ))
@@ -533,7 +660,7 @@ export function DashboardPage() {
               summary.statements.map((st) => (
                 <div
                   key={st.statementId}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 transition-colors hover:bg-[var(--surface-elevated)]/60"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 transition-all duration-150 hover:bg-[var(--surface-elevated)]/60"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
@@ -586,7 +713,7 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent>
-            {summaryQuery.isLoading ? (
+            {isInitialSummaryLoading ? (
               <div className="space-y-3">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <Skeleton key={i} className="h-14 w-full" />
@@ -663,7 +790,7 @@ export function DashboardPage() {
       {/* Modal de Confirmação Rápida */}
       <ConfirmTransactionModal
         transaction={confirmTarget}
-        onClose={() => setConfirmTarget(null)}
+        onClose={closeConfirmModal}
       />
     </div>
   );

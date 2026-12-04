@@ -1,5 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { apiRequest } from '@/lib/api';
+import { getCurrentYearMonth, getEndOfYearMonth } from '@/lib/format';
 import {
   invalidateAccountQueries,
   invalidateCategoryQueries,
@@ -50,6 +56,7 @@ export function useDashboardSummary(month: string, dateMode: DateMode) {
       apiRequest<DashboardSummaryResponse>('/dashboard/summary', {
         query: { month, dateMode },
       }),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -64,6 +71,7 @@ export function useDashboardCashflow(
       apiRequest<DashboardCashflowResponse>('/dashboard/cashflow', {
         query: { months, endMonth, dateMode },
       }),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -89,6 +97,7 @@ export function useTransactions(params: ListTransactionsParams) {
           pageSize: params.pageSize,
         },
       }),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -127,6 +136,7 @@ export function useCardStatements(creditCardId: string | null, year?: number) {
       );
       return res.data;
     },
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -499,7 +509,21 @@ export function useCreateRecurrence() {
       });
       return res.data;
     },
-    onSuccess: async () => {
+    onSuccess: async (createdRule) => {
+      if (createdRule.isActive) {
+        try {
+          const until = getEndOfYearMonth(getCurrentYearMonth());
+          await apiRequest<DataResponse<MaterializeRecurrencesResponse>>(
+            '/recurrences/materialize',
+            {
+              method: 'POST',
+              body: { until },
+            },
+          );
+        } catch {
+          // Materialização automática em segundo plano não bloqueia a criação da regra
+        }
+      }
       await invalidateRecurrenceQueries(queryClient);
     },
   });

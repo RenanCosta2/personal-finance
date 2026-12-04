@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CreditCard,
+  Info,
   Pencil,
   Plus,
+  RefreshCw,
   Repeat,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -253,7 +254,11 @@ export function RecurrencesPage() {
         toast.success('Recorrência atualizada com sucesso.');
       } else {
         await createRecurrence.mutateAsync(payload);
-        toast.success('Regra de recorrência criada com sucesso.');
+        toast.success(
+          payload.isActive
+            ? 'Recorrência criada e lançamentos do mês atual sincronizados.'
+            : 'Regra de recorrência criada (pausada).',
+        );
       }
       setModalOpen(false);
     } catch (err) {
@@ -326,12 +331,14 @@ export function RecurrencesPage() {
           </label>
 
           <Button
-            variant="secondary"
+            variant="outline"
+            size="sm"
             isLoading={materializeMutation.isPending}
             onClick={() => void handleMaterializeMonth()}
+            title="Força a atualização imediata das ocorrências pendentes do mês atual"
           >
-            <Sparkles className="h-4 w-4 text-[var(--primary)]" />
-            Gerar Pendências do Mês
+            <RefreshCw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            Sincronizar mês atual
           </Button>
 
           <Button onClick={openCreateModal}>
@@ -339,6 +346,17 @@ export function RecurrencesPage() {
             Nova Recorrência
           </Button>
         </div>
+      </div>
+
+      {/* Bloco informativo didático */}
+      <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" />
+        <p className="leading-relaxed">
+          <strong className="font-medium text-[var(--text)]">Como funciona:</strong>{' '}
+          Recorrências são modelos automáticos (contas fixas ou receitas periódicas). O
+          sistema cria os lançamentos pendentes automaticamente sempre que você acessa o
+          mês no Dashboard ou em Movimentações.
+        </p>
       </div>
 
       {/* Rules List */}

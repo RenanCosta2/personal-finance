@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CreditCard,
   Eye,
+  Loader2,
   Pencil,
   Plus,
   Receipt,
@@ -235,6 +236,10 @@ export function CardsPage() {
   };
 
   const statementDetail = statementDetailQuery.data;
+  const isInitialStatementsLoading = statementsQuery.isPending && !statementsQuery.data;
+  const isStatementsUpdating =
+    Boolean(statementsQuery.data) &&
+    (statementsQuery.isPlaceholderData || statementsQuery.isFetching);
 
   return (
     <div className="space-y-6">
@@ -388,9 +393,17 @@ export function CardsPage() {
           <Card className="lg:col-span-7">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
               <div>
-                <CardTitle>
-                  Faturas {selectedCard ? `— ${selectedCard.name}` : ''}
-                </CardTitle>
+                <div className="flex items-center gap-2">
+                  <CardTitle>
+                    Faturas {selectedCard ? `— ${selectedCard.name}` : ''}
+                  </CardTitle>
+                  {isStatementsUpdating && (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin text-[var(--primary)]"
+                      aria-label="Atualizando faturas"
+                    />
+                  )}
+                </div>
                 <CardDescription>
                   Selecione uma fatura para consultar os lançamentos ou registrar pagamento
                 </CardDescription>
@@ -419,8 +432,13 @@ export function CardsPage() {
               </div>
             </CardHeader>
 
-            <CardContent className="space-y-2.5">
-              {statementsQuery.isLoading ? (
+            <CardContent
+              className={cn(
+                'space-y-2.5 transition-opacity duration-200',
+                isStatementsUpdating ? 'opacity-75' : 'opacity-100',
+              )}
+            >
+              {isInitialStatementsLoading ? (
                 Array.from({ length: 3 }).map((_, idx) => (
                   <Skeleton key={idx} className="h-16 w-full" />
                 ))

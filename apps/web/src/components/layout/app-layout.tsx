@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
   CreditCard,
@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import { TransactionModal } from '@/components/transactions/transaction-modal';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/contexts/theme-context';
 import { cn } from '@/lib/utils';
@@ -35,15 +36,21 @@ export function AppLayout() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const closeQuickModal = useCallback(() => setQuickModalOpen(false), []);
+  const closeLogoutConfirm = useCallback(() => setLogoutConfirmOpen(false), []);
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
       await logout();
+      setLogoutConfirmOpen(false);
       toast.success('Sessão encerrada.');
       navigate('/login', { replace: true });
     } finally {
@@ -82,7 +89,7 @@ export function AppLayout() {
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             aria-label="Fechar menu"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -115,7 +122,7 @@ export function AppLayout() {
               onClick={() => setMobileMenuOpen(false)}
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                  'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150',
                   isActive
                     ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
@@ -134,7 +141,7 @@ export function AppLayout() {
         <button
           type="button"
           onClick={toggleTheme}
-          className="flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+          className="flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
           aria-label="Alternar tema claro e escuro"
         >
           <span className="flex items-center gap-2">
@@ -162,11 +169,14 @@ export function AppLayout() {
           </div>
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setLogoutConfirmOpen(true);
+            }}
             disabled={isLoggingOut}
             title="Sair"
             aria-label="Sair da conta"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--expense-soft)] hover:text-[var(--expense)] cursor-pointer disabled:opacity-50"
+            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--expense-soft)] hover:text-[var(--expense)] cursor-pointer disabled:opacity-50"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -186,7 +196,7 @@ export function AppLayout() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            className="dialog-backdrop-enter fixed inset-0 bg-black/60 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
@@ -205,7 +215,7 @@ export function AppLayout() {
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menu"
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] cursor-pointer"
+              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -222,7 +232,7 @@ export function AppLayout() {
               type="button"
               onClick={toggleTheme}
               aria-label="Alternar tema"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4" />
@@ -238,15 +248,30 @@ export function AppLayout() {
         </header>
 
         {/* Page Content */}
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+          <div key={location.pathname} className="page-enter">
+            <Outlet />
+          </div>
         </main>
       </div>
 
-      {/* Global Quick Transaction Modal */}
+      {/* Global Unified Transaction Modal (Simples + Compra Parcelada) */}
       <TransactionModal
         open={quickModalOpen}
-        onClose={() => setQuickModalOpen(false)}
+        onClose={closeQuickModal}
+      />
+
+      {/* Confirmação de Logout */}
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        onClose={closeLogoutConfirm}
+        onConfirm={() => void handleLogout()}
+        title="Sair da conta"
+        description="Deseja realmente sair da sua conta?"
+        confirmLabel="Sair"
+        cancelLabel="Cancelar"
+        variant="danger"
+        isLoading={isLoggingOut}
       />
     </div>
   );
