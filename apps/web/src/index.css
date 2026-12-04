@@ -1,1 +1,156 @@
 @import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * ============================================================================
+ * Design Tokens — Finanças Pessoais (Fintech Minimalista)
+ * ----------------------------------------------------------------------------
+ * Personalize toda a identidade visual ajustando apenas as variáveis abaixo.
+ * Tema padrão inicial: Escuro (.dark). Alternância suportada via classe .dark
+ * em document.documentElement.
+ * ============================================================================
+ */
+
+:root {
+  /* Superfícies & Fundo (Modo Claro) */
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-elevated: #f1f5f9;
+  --surface-hover: #e2e8f0;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Tipografia */
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  /* Acento Primário (Indigo / Slate Fintech) */
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --primary-soft: rgba(79, 70, 229, 0.1);
+
+  /* Semântica Financeira */
+  --income: #059669;
+  --income-soft: rgba(5, 150, 105, 0.12);
+  --expense: #e11d48;
+  --expense-soft: rgba(225, 29, 72, 0.11);
+  --pending: #d97706;
+  --pending-soft: rgba(217, 119, 6, 0.13);
+  --info: #2563eb;
+  --info-soft: rgba(37, 99, 235, 0.11);
+
+  /* Gráficos (Recharts) */
+  --chart-grid: #e2e8f0;
+  --chart-axis: #64748b;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-border: #cbd5e1;
+  --chart-balance: #4f46e5;
+
+  /* Sombras & Raios */
+  --shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.08);
+  --ring: rgba(79, 70, 229, 0.35);
+}
+
+.dark {
+  /* Superfícies & Fundo (Modo Escuro — Padrão) */
+  --bg: #09090b;
+  --surface: #111114;
+  --surface-elevated: #18181c;
+  --surface-hover: #222228;
+  --border: #27272a;
+  --border-strong: #3f3f46;
+
+  /* Tipografia */
+  --text: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+
+  /* Acento Primário */
+  --primary: #6366f1;
+  --primary-hover: #818cf8;
+  --primary-foreground: #ffffff;
+  --primary-soft: rgba(99, 102, 241, 0.16);
+
+  /* Semântica Financeira */
+  --income: #34d399;
+  --income-soft: rgba(52, 211, 153, 0.14);
+  --expense: #fb7185;
+  --expense-soft: rgba(251, 113, 133, 0.14);
+  --pending: #fbbf24;
+  --pending-soft: rgba(251, 191, 36, 0.14);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.14);
+
+  /* Gráficos (Recharts) */
+  --chart-grid: #27272a;
+  --chart-axis: #a1a1aa;
+  --chart-tooltip-bg: #18181c;
+  --chart-tooltip-border: #3f3f46;
+  --chart-balance: #818cf8;
+
+  /* Sombras & Raios */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 12px 32px -4px rgba(0, 0, 0, 0.65);
+  --ring: rgba(99, 102, 241, 0.45);
+}
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-primary: var(--primary);
+  --color-income: var(--income);
+  --color-expense: var(--expense);
+  --color-pending: var(--pending);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--text);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg);
+    color: var(--text);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}

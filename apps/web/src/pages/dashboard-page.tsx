@@ -1,0 +1,670 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  CalendarClock,
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  PieChart as PieChartIcon,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
+import {
+  Bar,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Line,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { DateModeToggle } from '@/components/shared/date-mode-toggle';
+import { MonthSelector } from '@/components/shared/month-selector';
+import {
+  ConfirmTransactionModal,
+  type ConfirmableTransaction,
+} from '@/components/transactions/confirm-transaction-modal';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useTheme } from '@/contexts/theme-context';
+import {
+  useDashboardCashflow,
+  useDashboardSummary,
+} from '@/hooks/use-finance-queries';
+import {
+  formatCurrency,
+  formatCurrencyCompact,
+  formatIsoDate,
+  formatYearMonthShort,
+  getCurrentYearMonth,
+  PAYMENT_METHOD_LABELS,
+  STATEMENT_STATUS_LABELS,
+} from '@/lib/format';
+import { DynamicCategoryIcon } from '@/lib/icons';
+import { cn } from '@/lib/utils';
+import type { DateMode, StatementStatus } from '@/types/api';
+
+function getStatementBadgeVariant(status: StatementStatus) {
+  if (status === 'PAID') return 'income';
+  if (status === 'CLOSED') return 'pending';
+  return 'info';
+}
+
+export function DashboardPage() {
+  const { theme } = useTheme();
+  const [month, setMonth] = useState<string>(getCurrentYearMonth);
+  const [dateMode, setDateMode] = useState<DateMode>('settlement');
+  const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
+
+  const summaryQuery = useDashboardSummary(month, dateMode);
+  const cashflowQuery = useDashboardCashflow(6, month, dateMode);
+
+  const summary = summaryQuery.data;
+  const cashflowSeries = useMemo(() => {
+    const series = cashflowQuery.data?.series ?? [];
+    return series.map((point) => ({
+      monthLabel: formatYearMonthShort(point.month),
+      receitasCents: point.incomeConfirmedCents + point.incomePendingCents,
+      despesasCents: point.expenseConfirmedCents + point.expensePendingCents,
+      saldoCents: point.balanceProjectedCents,
+    }));
+  }, [cashflowQuery.data]);
+
+  // Cores de gráfico sincronizadas com o tema atual para contraste impecável
+  const chartColors = useMemo(
+    () => ({
+      grid: theme === 'dark' ? '#27272a' : '#e2e8f0',
+      axis: theme === 'dark' ? '#a1a1aa' : '#64748b',
+      income: theme === 'dark' ? '#34d399' : '#059669',
+      expense: theme === 'dark' ? '#fb7185' : '#e11d48',
+      balance: theme === 'dark' ? '#818cf8' : '#4f46e5',
+    }),
+    [theme],
+  );
+
+  const firstUndefinedPending = useMemo(() => {
+    return summary?.upcomingPending.find((item) => item.amountCents === null) ?? null;
+  }, [summary]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Controls */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
+            Dashboard Mensal
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            {dateMode === 'settlement'
+              ? 'Visão por data de liquidação / vencimento da fatura (Regime de Caixa).'
+              : 'Visão por data de ocorrência da compra ou receita (Regime de Competência).'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MonthSelector month={month} onChange={setMonth} />
+          <DateModeToggle value={dateMode} onChange={setDateMode} />
+        </div>
+      </div>
+
+      {/* Amber Alert Banner for Undefined Pending Transactions */}
+      {summary && summary.totals.undefinedPendingCount > 0 && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--pending)]" />
+            <div className="text-xs leading-relaxed">
+              <p className="font-semibold text-[var(--text)]">
+                {summary.totals.undefinedPendingCount === 1
+                  ? '1 lançamento previsto neste mês está com valor a definir.'
+                  : `${summary.totals.undefinedPendingCount} lançamentos previstos neste mês estão com valor a definir.`}
+              </p>
+              <p className="text-[var(--text-secondary)]">
+                Lançamentos sem valor não entram nos totais projetados até serem confirmados.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {firstUndefinedPending ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setConfirmTarget(firstUndefinedPending)}
+              >
+                Confirmar agora
+              </Button>
+            ) : (
+              <Link to={`/transactions?month=${month}&status=PENDING`}>
+                <Button size="sm" variant="secondary">
+                  Ver pendentes
+                </Button>
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {summaryQuery.isLoading ? (
+          Array.from({ length: 4 }).map((_, idx) => (
+            <Card key={idx} className="p-5 space-y-3">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-7 w-36" />
+              <Skeleton className="h-3 w-44" />
+            </Card>
+          ))
+        ) : summary ? (
+          <>
+            {/* Receitas */}
+            <Card>
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Receitas do Mês
+                  </span>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
+                    <ArrowUpRight className="h-4 w-4" />
+                  </div>
+                </div>
+                <p className="mt-3 text-2xl font-semibold tracking-tight text-[var(--income)] tabular-nums">
+                  {formatCurrency(summary.totals.incomeTotalCents)}
+                </p>
+                <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span>Confirmado: {formatCurrency(summary.totals.incomeConfirmedCents)}</span>
+                  <span>Previsto: {formatCurrency(summary.totals.incomePendingCents)}</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Despesas */}
+            <Card>
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Despesas do Mês
+                  </span>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
+                    <ArrowDownRight className="h-4 w-4" />
+                  </div>
+                </div>
+                <p className="mt-3 text-2xl font-semibold tracking-tight text-[var(--expense)] tabular-nums">
+                  {formatCurrency(summary.totals.expenseTotalCents)}
+                </p>
+                <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span>Confirmado: {formatCurrency(summary.totals.expenseConfirmedCents)}</span>
+                  <span>Previsto: {formatCurrency(summary.totals.expensePendingCents)}</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Saldo Confirmado */}
+            <Card>
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Saldo Confirmado
+                  </span>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                    <Wallet className="h-4 w-4" />
+                  </div>
+                </div>
+                <p
+                  className={cn(
+                    'mt-3 text-2xl font-semibold tracking-tight tabular-nums',
+                    summary.totals.balanceConfirmedCents >= 0
+                      ? 'text-[var(--text)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {formatCurrency(summary.totals.balanceConfirmedCents)}
+                </p>
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                  Receitas efetivadas menos despesas efetivadas
+                </p>
+              </CardContent>
+            </Card>
+
+            {/* Saldo Projetado */}
+            <Card>
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Saldo Projetado
+                  </span>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
+                    <TrendingUp className="h-4 w-4" />
+                  </div>
+                </div>
+                <p
+                  className={cn(
+                    'mt-3 text-2xl font-semibold tracking-tight tabular-nums',
+                    summary.totals.balanceProjectedCents >= 0
+                      ? 'text-[var(--primary)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {formatCurrency(summary.totals.balanceProjectedCents)}
+                </p>
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                  Inclui lançamentos previstos com valor definido
+                </p>
+              </CardContent>
+            </Card>
+          </>
+        ) : null}
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Fluxo de Caixa (Últimos 6 meses) */}
+        <Card className="xl:col-span-7">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Fluxo de Caixa (Últimos 6 meses)</CardTitle>
+              <CardDescription>
+                Comparativo de receitas, despesas e evolução do saldo projetado
+              </CardDescription>
+            </div>
+            <div className="hidden sm:flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-xs"
+                  style={{ backgroundColor: chartColors.income }}
+                />
+                Receitas
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-xs"
+                  style={{ backgroundColor: chartColors.expense }}
+                />
+                Despesas
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: chartColors.balance }}
+                />
+                Saldo
+              </span>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-2">
+            {cashflowQuery.isLoading ? (
+              <Skeleton className="h-72 w-full" />
+            ) : cashflowSeries.length === 0 ? (
+              <EmptyState
+                title="Sem dados de fluxo de caixa"
+                description="Registre receitas e despesas para visualizar a evolução dos últimos 6 meses."
+                className="h-72"
+              />
+            ) : (
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={cashflowSeries}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke={chartColors.grid}
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="monthLabel"
+                      tick={{ fill: chartColors.axis, fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: chartColors.axis, fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={68}
+                      tickFormatter={(val: number) => formatCurrencyCompact(val)}
+                    />
+                    <Tooltip
+                      cursor={{ fill: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
+                      content={({ active, payload, label }) => {
+                        if (!active || !payload || payload.length === 0) return null;
+                        return (
+                          <div className="rounded-xl border border-[var(--chart-tooltip-border)] bg-[var(--chart-tooltip-bg)] px-3.5 py-2.5 text-xs shadow-[var(--shadow-md)]">
+                            <p className="mb-1.5 font-semibold text-[var(--text)]">
+                              {label}
+                            </p>
+                            <div className="space-y-1 tabular-nums">
+                              {payload.map((entry) => (
+                                <div
+                                  key={String(entry.dataKey)}
+                                  className="flex items-center justify-between gap-4"
+                                >
+                                  <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                                    <span
+                                      className="h-2 w-2 rounded-full"
+                                      style={{ backgroundColor: entry.color }}
+                                    />
+                                    {entry.name}
+                                  </span>
+                                  <span className="font-medium text-[var(--text)]">
+                                    {formatCurrency(Number(entry.value ?? 0))}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar
+                      dataKey="receitasCents"
+                      name="Receitas"
+                      fill={chartColors.income}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={26}
+                    />
+                    <Bar
+                      dataKey="despesasCents"
+                      name="Despesas"
+                      fill={chartColors.expense}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={26}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="saldoCents"
+                      name="Saldo Projetado"
+                      stroke={chartColors.balance}
+                      strokeWidth={2.25}
+                      dot={{ r: 3.5, fill: chartColors.balance, strokeWidth: 0 }}
+                      activeDot={{ r: 5 }}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Despesas por Categoria */}
+        <Card className="xl:col-span-5">
+          <CardHeader>
+            <CardTitle>Despesas por Categoria</CardTitle>
+            <CardDescription>
+              Distribuição das despesas confirmadas e previstas no mês
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-1">
+            {summaryQuery.isLoading ? (
+              <Skeleton className="h-72 w-full" />
+            ) : !summary || summary.expensesByCategory.length === 0 ? (
+              <EmptyState
+                icon={<PieChartIcon className="h-5 w-5" />}
+                title="Sem despesas categorizadas"
+                description="Nenhuma despesa com valor definido foi registrada neste período."
+                className="h-72"
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-center">
+                <div className="h-52 sm:col-span-5">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={summary.expensesByCategory}
+                        dataKey="totalCents"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={48}
+                        outerRadius={76}
+                        paddingAngle={2}
+                        stroke="none"
+                      >
+                        {summary.expensesByCategory.map((item) => (
+                          <Cell
+                            key={item.categoryId}
+                            fill={item.color || '#6366F1'}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const item = payload[0]?.payload as
+                            | { name: string; totalCents: number; percentage: number }
+                            | undefined;
+                          if (!item) return null;
+                          return (
+                            <div className="rounded-lg border border-[var(--chart-tooltip-border)] bg-[var(--chart-tooltip-bg)] px-3 py-2 text-xs shadow-[var(--shadow-md)] tabular-nums">
+                              <p className="font-semibold text-[var(--text)]">{item.name}</p>
+                              <p className="text-[var(--text-secondary)]">
+                                {formatCurrency(item.totalCents)} ({item.percentage.toFixed(1)}%)
+                              </p>
+                            </div>
+                          );
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="sm:col-span-7 space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  {summary.expensesByCategory.map((cat) => (
+                    <div
+                      key={cat.categoryId}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
+                          style={{ backgroundColor: cat.color || '#6366F1' }}
+                        >
+                          <DynamicCategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-[var(--text)]">
+                            {cat.name}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                            {cat.percentage.toFixed(1)}% · {cat.count}{' '}
+                            {cat.count === 1 ? 'item' : 'itens'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-semibold text-[var(--text)] tabular-nums shrink-0">
+                        {formatCurrency(cat.totalCents)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Bottom Widgets: Statements + Upcoming Pending */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Faturas com Vencimento no Mês */}
+        <Card className="lg:col-span-5">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Faturas com Vencimento no Mês</CardTitle>
+              <CardDescription>Resumo dos cartões de crédito</CardDescription>
+            </div>
+            <Link
+              to="/cards"
+              className="text-xs font-medium text-[var(--primary)] hover:underline"
+            >
+              Ver cartões
+            </Link>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {summaryQuery.isLoading ? (
+              Array.from({ length: 2 }).map((_, i) => (
+                <Skeleton key={i} className="h-16 w-full" />
+              ))
+            ) : !summary || summary.statements.length === 0 ? (
+              <EmptyState
+                icon={<CreditCard className="h-5 w-5" />}
+                title="Nenhuma fatura neste mês"
+                description="Compras no cartão com vencimento neste período aparecerão aqui."
+              />
+            ) : (
+              summary.statements.map((st) => (
+                <div
+                  key={st.statementId}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 transition-colors hover:bg-[var(--surface-elevated)]/60"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium text-[var(--text)]">
+                        {st.cardName}
+                      </span>
+                      <Badge variant={getStatementBadgeVariant(st.status)}>
+                        {STATEMENT_STATUS_LABELS[st.status]}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                      Vence em {formatIsoDate(st.dueOn)} · {st.itemsCount}{' '}
+                      {st.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-sm font-semibold text-[var(--text)] tabular-nums">
+                      {formatCurrency(st.totalAmountCents)}
+                    </span>
+                    <Link
+                      to={`/cards?cardId=${st.creditCardId}&statementId=${st.statementId}`}
+                      aria-label={`Abrir fatura de ${st.cardName}`}
+                    >
+                      <Button size="icon" variant="outline" className="h-8 w-8">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Próximas Pendências */}
+        <Card className="lg:col-span-7">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Próximas Pendências</CardTitle>
+              <CardDescription>
+                Lançamentos previstos do mês aguardando confirmação
+              </CardDescription>
+            </div>
+            <Link
+              to={`/transactions?month=${month}&status=PENDING`}
+              className="text-xs font-medium text-[var(--primary)] hover:underline"
+            >
+              Ver todas
+            </Link>
+          </CardHeader>
+          <CardContent>
+            {summaryQuery.isLoading ? (
+              <div className="space-y-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-14 w-full" />
+                ))}
+              </div>
+            ) : !summary || summary.upcomingPending.length === 0 ? (
+              <EmptyState
+                icon={<CalendarClock className="h-5 w-5" />}
+                title="Tudo em dia!"
+                description="Não há lançamentos pendentes neste período."
+              />
+            ) : (
+              <div className="divide-y divide-[var(--border)]">
+                {summary.upcomingPending.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
+                        style={{ backgroundColor: item.category.color || '#6366F1' }}
+                      >
+                        <DynamicCategoryIcon
+                          name={item.category.icon}
+                          className="h-4 w-4"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[var(--text)]">
+                          {item.description}
+                        </p>
+                        <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                          {formatIsoDate(item.settlementOn)} · {item.category.name} ·{' '}
+                          {PAYMENT_METHOD_LABELS[item.paymentMethod]}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-12 sm:pl-0">
+                      {item.amountCents === null ? (
+                        <Badge variant="pending">A definir</Badge>
+                      ) : (
+                        <span
+                          className={cn(
+                            'text-sm font-semibold tabular-nums',
+                            item.type === 'INCOME'
+                              ? 'text-[var(--income)]'
+                              : 'text-[var(--expense)]',
+                          )}
+                        >
+                          {item.type === 'INCOME' ? '+' : '-'}{' '}
+                          {formatCurrency(item.amountCents)}
+                        </span>
+                      )}
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmTarget(item)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
+                        Confirmar
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Modal de Confirmação Rápida */}
+      <ConfirmTransactionModal
+        transaction={confirmTarget}
+        onClose={() => setConfirmTarget(null)}
+      />
+    </div>
+  );
+}

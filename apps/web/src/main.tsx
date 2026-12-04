@@ -9,6 +9,7 @@ const queryClient = new QueryClient({
     queries: {
       retry: false,
       refetchOnWindowFocus: false,
+      staleTime: 30_000,
     },
   },
 });
@@ -16,7 +17,7 @@ const queryClient = new QueryClient({
 const rootElement = document.getElementById('root');
 
 if (!rootElement) {
-  throw new Error('Elemento raiz #root nao encontrado no DOM.');
+  throw new Error('Elemento raiz #root não encontrado no DOM.');
 }
 
 createRoot(rootElement).render(

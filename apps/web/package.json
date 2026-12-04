@@ -11,10 +11,14 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.2",
+    "clsx": "^2.1.1",
     "lucide-react": "^0.544.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.2.1",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3",
     "zod": "^3.25.76"
   },
   "devDependencies": {
