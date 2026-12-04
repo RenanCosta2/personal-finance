@@ -1,0 +1,476 @@
+import type {
+  PaymentMethod,
+  StatementStatus,
+  TransactionType,
+} from '@prisma/client';
+import { prisma } from '../../lib/prisma.js';
+import {
+  addUtcMonths,
+  formatUtcDateToIso,
+  formatYearMonth,
+  getCurrentUtcMonth,
+  getMonthRangeUtc,
+  parseYearMonth,
+} from '../../lib/date.js';
+import {
+  toNullableSafeNumberCents,
+  toSafeNumberCents,
+} from '../../lib/money.js';
+import { materializeUserRecurrences } from '../recurrences/recurrences.service.js';
+import type {
+  DashboardCashflowQuery,
+  DashboardDateMode,
+  DashboardSummaryQuery,
+} from './dashboard.schemas.js';
+
+export interface CategoryBreakdownItemDto {
+  categoryId: string;
+  name: string;
+  color: string | null;
+  icon: string | null;
+  totalCents: number;
+  percentage: number;
+  count: number;
+}
+
+export interface DashboardStatementItemDto {
+  statementId: string;
+  creditCardId: string;
+  cardName: string;
+  status: StatementStatus;
+  closingOn: string;
+  dueOn: string;
+  totalAmountCents: number;
+  itemsCount: number;
+}
+
+export interface DashboardUpcomingPendingItemDto {
+  id: string;
+  description: string;
+  type: TransactionType;
+  amountCents: number | null;
+  settlementOn: string;
+  category: {
+    id: string;
+    name: string;
+    color: string | null;
+    icon: string | null;
+  };
+  paymentMethod: PaymentMethod;
+}
+
+export interface DashboardSummaryDto {
+  period: {
+    month: string;
+    from: string;
+    to: string;
+    dateMode: DashboardDateMode;
+  };
+  totals: {
+    incomeConfirmedCents: number;
+    incomePendingCents: number;
+    incomeTotalCents: number;
+    expenseConfirmedCents: number;
+    expensePendingCents: number;
+    expenseTotalCents: number;
+    balanceConfirmedCents: number;
+    balanceProjectedCents: number;
+    undefinedPendingCount: number;
+  };
+  expensesByCategory: CategoryBreakdownItemDto[];
+  incomesByCategory: CategoryBreakdownItemDto[];
+  statements: DashboardStatementItemDto[];
+  upcomingPending: DashboardUpcomingPendingItemDto[];
+}
+
+export interface CashflowMonthPointDto {
+  month: string;
+  incomeConfirmedCents: number;
+  incomePendingCents: number;
+  expenseConfirmedCents: number;
+  expensePendingCents: number;
+  balanceProjectedCents: number;
+}
+
+export interface DashboardCashflowDto {
+  dateMode: DashboardDateMode;
+  series: CashflowMonthPointDto[];
+}
+
+function buildCategoryBreakdown(
+  map: Map<
+    string,
+    {
+      categoryId: string;
+      name: string;
+      color: string | null;
+      icon: string | null;
+      totalCents: bigint;
+      count: number;
+    }
+  >,
+  grandTotal: bigint,
+): CategoryBreakdownItemDto[] {
+  return Array.from(map.values())
+    .sort((a, b) => {
+      if (b.totalCents > a.totalCents) return 1;
+      if (b.totalCents < a.totalCents) return -1;
+      return a.name.localeCompare(b.name);
+    })
+    .map((entry) => {
+      const percentage =
+        grandTotal > 0n
+          ? Number((entry.totalCents * 10000n) / grandTotal) / 100
+          : 0;
+
+      return {
+        categoryId: entry.categoryId,
+        name: entry.name,
+        color: entry.color,
+        icon: entry.icon,
+        totalCents: toSafeNumberCents(entry.totalCents),
+        percentage,
+        count: entry.count,
+      };
+    });
+}
+
+export async function getDashboardSummary(
+  userId: string,
+  query: DashboardSummaryQuery,
+): Promise<DashboardSummaryDto> {
+  const month = query.month ?? getCurrentUtcMonth();
+  const dateMode = query.dateMode;
+  const range = getMonthRangeUtc(month);
+
+  await materializeUserRecurrences(userId, range.toIso, {
+    enforceMaxLimit: false,
+  });
+
+  const dateFilter = {
+    gte: range.from,
+    lte: range.to,
+  };
+
+  const [transactions, statements] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        status: { not: 'CANCELLED' },
+        ...(dateMode === 'occurred'
+          ? { occurredOn: dateFilter }
+          : { settlementOn: dateFilter }),
+      },
+      include: {
+        category: {
+          select: {
+            id: true,
+            name: true,
+            color: true,
+            icon: true,
+          },
+        },
+      },
+      orderBy: [{ settlementOn: 'asc' }, { createdAt: 'asc' }],
+    }),
+    prisma.creditCardStatement.findMany({
+      where: {
+        userId,
+        dueOn: dateFilter,
+      },
+      include: {
+        creditCard: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: [{ dueOn: 'asc' }],
+    }),
+  ]);
+
+  let incomeConfirmed = 0n;
+  let incomePending = 0n;
+  let expenseConfirmed = 0n;
+  let expensePending = 0n;
+  let undefinedPendingCount = 0;
+
+  const expenseCategories = new Map<
+    string,
+    {
+      categoryId: string;
+      name: string;
+      color: string | null;
+      icon: string | null;
+      totalCents: bigint;
+      count: number;
+    }
+  >();
+
+  const incomeCategories = new Map<
+    string,
+    {
+      categoryId: string;
+      name: string;
+      color: string | null;
+      icon: string | null;
+      totalCents: bigint;
+      count: number;
+    }
+  >();
+
+  const pendingItems: DashboardUpcomingPendingItemDto[] = [];
+
+  for (const tx of transactions) {
+    const amount = tx.amountCents ?? 0n;
+
+    if (tx.status === 'PENDING' && tx.amountCents === null) {
+      undefinedPendingCount += 1;
+    }
+
+    if (tx.type === 'INCOME') {
+      if (tx.status === 'CONFIRMED') {
+        incomeConfirmed += amount;
+      } else {
+        incomePending += amount;
+      }
+
+      const current = incomeCategories.get(tx.category.id) ?? {
+        categoryId: tx.category.id,
+        name: tx.category.name,
+        color: tx.category.color,
+        icon: tx.category.icon,
+        totalCents: 0n,
+        count: 0,
+      };
+      current.totalCents += amount;
+      current.count += 1;
+      incomeCategories.set(tx.category.id, current);
+    } else {
+      if (tx.status === 'CONFIRMED') {
+        expenseConfirmed += amount;
+      } else {
+        expensePending += amount;
+      }
+
+      const current = expenseCategories.get(tx.category.id) ?? {
+        categoryId: tx.category.id,
+        name: tx.category.name,
+        color: tx.category.color,
+        icon: tx.category.icon,
+        totalCents: 0n,
+        count: 0,
+      };
+      current.totalCents += amount;
+      current.count += 1;
+      expenseCategories.set(tx.category.id, current);
+    }
+
+    if (tx.status === 'PENDING' && pendingItems.length < 10) {
+      pendingItems.push({
+        id: tx.id,
+        description: tx.description,
+        type: tx.type,
+        amountCents: toNullableSafeNumberCents(tx.amountCents),
+        settlementOn: formatUtcDateToIso(tx.settlementOn),
+        category: {
+          id: tx.category.id,
+          name: tx.category.name,
+          color: tx.category.color,
+          icon: tx.category.icon,
+        },
+        paymentMethod: tx.paymentMethod,
+      });
+    }
+  }
+
+  const incomeTotal = incomeConfirmed + incomePending;
+  const expenseTotal = expenseConfirmed + expensePending;
+
+  const statementIds = statements.map((s) => s.id);
+  const statementTotals = new Map<
+    string,
+    { totalAmountCents: bigint; itemsCount: number }
+  >();
+
+  if (statementIds.length > 0) {
+    const statementTxs = await prisma.transaction.findMany({
+      where: {
+        userId,
+        statementId: { in: statementIds },
+        deletedAt: null,
+        status: { not: 'CANCELLED' },
+      },
+      select: {
+        statementId: true,
+        amountCents: true,
+      },
+    });
+
+    for (const stx of statementTxs) {
+      if (!stx.statementId) continue;
+      const entry = statementTotals.get(stx.statementId) ?? {
+        totalAmountCents: 0n,
+        itemsCount: 0,
+      };
+      entry.itemsCount += 1;
+      if (stx.amountCents !== null) {
+        entry.totalAmountCents += stx.amountCents;
+      }
+      statementTotals.set(stx.statementId, entry);
+    }
+  }
+
+  const statementItems: DashboardStatementItemDto[] = statements.map((st) => {
+    const agg = statementTotals.get(st.id) ?? {
+      totalAmountCents: 0n,
+      itemsCount: 0,
+    };
+
+    return {
+      statementId: st.id,
+      creditCardId: st.creditCard.id,
+      cardName: st.creditCard.name,
+      status: st.status,
+      closingOn: formatUtcDateToIso(st.closingOn),
+      dueOn: formatUtcDateToIso(st.dueOn),
+      totalAmountCents: toSafeNumberCents(agg.totalAmountCents),
+      itemsCount: agg.itemsCount,
+    };
+  });
+
+  return {
+    period: {
+      month,
+      from: range.fromIso,
+      to: range.toIso,
+      dateMode,
+    },
+    totals: {
+      incomeConfirmedCents: toSafeNumberCents(incomeConfirmed),
+      incomePendingCents: toSafeNumberCents(incomePending),
+      incomeTotalCents: toSafeNumberCents(incomeTotal),
+      expenseConfirmedCents: toSafeNumberCents(expenseConfirmed),
+      expensePendingCents: toSafeNumberCents(expensePending),
+      expenseTotalCents: toSafeNumberCents(expenseTotal),
+      balanceConfirmedCents: toSafeNumberCents(
+        incomeConfirmed - expenseConfirmed,
+      ),
+      balanceProjectedCents: toSafeNumberCents(incomeTotal - expenseTotal),
+      undefinedPendingCount,
+    },
+    expensesByCategory: buildCategoryBreakdown(expenseCategories, expenseTotal),
+    incomesByCategory: buildCategoryBreakdown(incomeCategories, incomeTotal),
+    statements: statementItems,
+    upcomingPending: pendingItems,
+  };
+}
+
+export async function getDashboardCashflow(
+  userId: string,
+  query: DashboardCashflowQuery,
+): Promise<DashboardCashflowDto> {
+  const endMonthStr = query.endMonth ?? getCurrentUtcMonth();
+  const { year: endYear, month: endMonth } = parseYearMonth(endMonthStr);
+  const dateMode = query.dateMode;
+
+  const monthKeys: string[] = [];
+  for (let offset = -(query.months - 1); offset <= 0; offset += 1) {
+    const shifted = addUtcMonths(endYear, endMonth, offset);
+    monthKeys.push(formatYearMonth(shifted.year, shifted.month));
+  }
+
+  const firstRange = getMonthRangeUtc(monthKeys[0]!);
+  const lastRange = getMonthRangeUtc(monthKeys[monthKeys.length - 1]!);
+
+  await materializeUserRecurrences(userId, lastRange.toIso, {
+    enforceMaxLimit: false,
+  });
+
+  const dateFilter = {
+    gte: firstRange.from,
+    lte: lastRange.to,
+  };
+
+  const transactions = await prisma.transaction.findMany({
+    where: {
+      userId,
+      deletedAt: null,
+      status: { not: 'CANCELLED' },
+      ...(dateMode === 'occurred'
+        ? { occurredOn: dateFilter }
+        : { settlementOn: dateFilter }),
+    },
+    select: {
+      type: true,
+      status: true,
+      amountCents: true,
+      occurredOn: true,
+      settlementOn: true,
+    },
+  });
+
+  const buckets = new Map<
+    string,
+    {
+      incomeConfirmed: bigint;
+      incomePending: bigint;
+      expenseConfirmed: bigint;
+      expensePending: bigint;
+    }
+  >();
+
+  for (const key of monthKeys) {
+    buckets.set(key, {
+      incomeConfirmed: 0n,
+      incomePending: 0n,
+      expenseConfirmed: 0n,
+      expensePending: 0n,
+    });
+  }
+
+  for (const tx of transactions) {
+    const dateValue =
+      dateMode === 'occurred' ? tx.occurredOn : tx.settlementOn;
+    const key = formatUtcDateToIso(dateValue).slice(0, 7);
+    const bucket = buckets.get(key);
+    if (!bucket) continue;
+
+    const amount = tx.amountCents ?? 0n;
+    if (tx.type === 'INCOME') {
+      if (tx.status === 'CONFIRMED') {
+        bucket.incomeConfirmed += amount;
+      } else {
+        bucket.incomePending += amount;
+      }
+    } else {
+      if (tx.status === 'CONFIRMED') {
+        bucket.expenseConfirmed += amount;
+      } else {
+        bucket.expensePending += amount;
+      }
+    }
+  }
+
+  const series: CashflowMonthPointDto[] = monthKeys.map((month) => {
+    const bucket = buckets.get(month)!;
+    const incomeTotal = bucket.incomeConfirmed + bucket.incomePending;
+    const expenseTotal = bucket.expenseConfirmed + bucket.expensePending;
+
+    return {
+      month,
+      incomeConfirmedCents: toSafeNumberCents(bucket.incomeConfirmed),
+      incomePendingCents: toSafeNumberCents(bucket.incomePending),
+      expenseConfirmedCents: toSafeNumberCents(bucket.expenseConfirmed),
+      expensePendingCents: toSafeNumberCents(bucket.expensePending),
+      balanceProjectedCents: toSafeNumberCents(incomeTotal - expenseTotal),
+    };
+  });
+
+  return {
+    dateMode,
+    series,
+  };
+}

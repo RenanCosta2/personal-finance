@@ -5,6 +5,21 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import { env } from './config/env.js';
 import { prisma } from './lib/prisma.js';
+import { registerAuthPlugin } from './plugins/auth.js';
+import { registerErrorHandler } from './plugins/error-handler.js';
+import { registerRateLimitPlugin } from './plugins/rate-limit.js';
+import { registerSwaggerPlugin } from './plugins/swagger.js';
+import { authRoutes } from './modules/auth/auth.routes.js';
+import { accountsRoutes } from './modules/accounts/accounts.routes.js';
+import { creditCardsRoutes } from './modules/credit-cards/credit-cards.routes.js';
+import { statementsRoutes } from './modules/statements/statements.routes.js';
+import { categoriesRoutes } from './modules/categories/categories.routes.js';
+import {
+  installmentGroupsRoutes,
+  transactionsRoutes,
+} from './modules/transactions/transactions.routes.js';
+import { recurrencesRoutes } from './modules/recurrences/recurrences.routes.js';
+import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
 
 function parseCorsOrigins(rawOrigin: string): string | string[] {
   const origins = rawOrigin
@@ -21,47 +36,90 @@ function parseCorsOrigins(rawOrigin: string): string | string[] {
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: {
-      level: env.LOG_LEVEL,
-      redact: {
-        paths: [
-          'req.headers.authorization',
-          'req.headers.cookie',
-          '*.password',
-          '*.passwordHash',
-          '*.token',
-        ],
-        censor: '[REDACTED]',
-      },
-    },
+    logger:
+      env.NODE_ENV === 'test'
+        ? false
+        : {
+            level: env.LOG_LEVEL,
+            redact: {
+              paths: [
+                'req.headers.authorization',
+                'req.headers.cookie',
+                '*.password',
+                '*.passwordHash',
+                '*.token',
+                '*.accessToken',
+                '*.refreshToken',
+              ],
+              censor: '[REDACTED]',
+            },
+          },
   });
 
-  await app.register(helmet);
+  await app.register(helmet, {
+    contentSecurityPolicy: env.NODE_ENV === 'production',
+  });
 
   await app.register(cors, {
     origin: parseCorsOrigins(env.CORS_ORIGIN),
     credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
   });
 
-  app.get('/health', async (_request, reply) => {
-    try {
-      await prisma.$queryRaw`SELECT 1`;
+  await registerRateLimitPlugin(app);
+  await registerAuthPlugin(app);
+  await registerSwaggerPlugin(app);
+  registerErrorHandler(app);
 
-      return reply.status(200).send({
-        status: 'ok',
-        database: 'up',
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      app.log.error({ err: error }, 'Healthcheck falhou ao consultar PostgreSQL');
+  app.get(
+    '/health',
+    {
+      schema: {
+        tags: ['Health'],
+        summary: 'Verificar saúde da API e conectividade com PostgreSQL',
+      },
+    },
+    async (_request, reply) => {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
 
-      return reply.status(503).send({
-        status: 'error',
-        database: 'down',
-        timestamp: new Date().toISOString(),
+        return reply.status(200).send({
+          status: 'ok',
+          database: 'up',
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        app.log.error(
+          { err: error },
+          'Healthcheck falhou ao consultar PostgreSQL',
+        );
+
+        return reply.status(503).send({
+          status: 'error',
+          database: 'down',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    },
+  );
+
+  await app.register(
+    async (api) => {
+      await api.register(authRoutes, { prefix: '/auth' });
+      await api.register(accountsRoutes, { prefix: '/accounts' });
+      await api.register(creditCardsRoutes, { prefix: '/credit-cards' });
+      await api.register(statementsRoutes, { prefix: '/statements' });
+      await api.register(categoriesRoutes, { prefix: '/categories' });
+      await api.register(transactionsRoutes, { prefix: '/transactions' });
+      await api.register(installmentGroupsRoutes, {
+        prefix: '/installment-groups',
       });
-    }
-  });
+      await api.register(recurrencesRoutes, { prefix: '/recurrences' });
+      await api.register(dashboardRoutes, { prefix: '/dashboard' });
+    },
+    { prefix: '/api/v1' },
+  );
 
   app.addHook('onClose', async () => {
     await prisma.$disconnect();

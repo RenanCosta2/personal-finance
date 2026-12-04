@@ -1,0 +1,368 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import argon2 from 'argon2';
+import type { User, UserRole } from '@prisma/client';
+import { env } from '../../config/env.js';
+import { prisma } from '../../lib/prisma.js';
+import {
+  AppError,
+  conflict,
+  unauthorized,
+} from '../../lib/errors.js';
+import { createAuditLog, type AuditContext } from '../../lib/audit.js';
+import type { LoginBody, RegisterBody } from './auth.schemas.js';
+
+export const REFRESH_TOKEN_COOKIE_NAME = 'refresh_token';
+export const REFRESH_TOKEN_COOKIE_PATH = '/api/v1/auth';
+
+export interface UserDto {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface AuthSessionResult {
+  user: UserDto;
+  rawRefreshToken: string;
+}
+
+function toUserDto(user: Pick<User, 'id' | 'name' | 'email' | 'role' | 'createdAt'>): UserDto {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    createdAt: user.createdAt.toISOString(),
+  };
+}
+
+function generateOpaqueToken(): string {
+  return randomBytes(48).toString('hex');
+}
+
+function hashRefreshToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken).digest('hex');
+}
+
+function getRefreshTokenExpiresAt(): Date {
+  return new Date(
+    Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
+  );
+}
+
+export function getRefreshCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: env.NODE_ENV === 'production',
+    path: REFRESH_TOKEN_COOKIE_PATH,
+    maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60,
+  };
+}
+
+export async function registerUser(
+  input: RegisterBody,
+  context: AuditContext,
+): Promise<AuthSessionResult> {
+  if (!env.ALLOW_PUBLIC_REGISTRATION) {
+    throw new AppError(
+      403,
+      'REGISTRATION_DISABLED',
+      'O cadastro público de novos usuários está desabilitado.',
+    );
+  }
+
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  const existing = await prisma.user.findFirst({
+    where: {
+      email: normalizedEmail,
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (existing) {
+    throw conflict('Já existe uma conta cadastrada com este e-mail.');
+  }
+
+  const passwordHash = await argon2.hash(input.password, {
+    type: argon2.argon2id,
+  });
+
+  const rawRefreshToken = generateOpaqueToken();
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const familyId = randomUUID();
+  const expiresAt = getRefreshTokenExpiresAt();
+
+  const user = await prisma.$transaction(async (tx) => {
+    const createdUser = await tx.user.create({
+      data: {
+        name: input.name,
+        email: normalizedEmail,
+        passwordHash,
+      },
+    });
+
+    await tx.refreshToken.create({
+      data: {
+        userId: createdUser.id,
+        tokenHash,
+        familyId,
+        expiresAt,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: createdUser.id,
+      entityType: 'USER',
+      entityId: createdUser.id,
+      action: 'REGISTER',
+      newValues: {
+        email: createdUser.email,
+        role: createdUser.role,
+      },
+      context,
+    });
+
+    return createdUser;
+  });
+
+  return {
+    user: toUserDto(user),
+    rawRefreshToken,
+  };
+}
+
+export async function loginUser(
+  input: LoginBody,
+  context: AuditContext,
+): Promise<AuthSessionResult> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  const user = await prisma.user.findFirst({
+    where: {
+      email: normalizedEmail,
+      deletedAt: null,
+    },
+  });
+
+  const passwordValid =
+    user !== null &&
+    user.isActive &&
+    (await argon2.verify(user.passwordHash, input.password));
+
+  if (!user || !passwordValid) {
+    await createAuditLog(prisma, {
+      userId: user?.id ?? null,
+      entityType: 'USER',
+      entityId: user?.id ?? null,
+      action: 'LOGIN_FAILED',
+      newValues: { email: normalizedEmail },
+      context,
+    });
+
+    throw unauthorized('Credenciais inválidas.');
+  }
+
+  const rawRefreshToken = generateOpaqueToken();
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const familyId = randomUUID();
+  const expiresAt = getRefreshTokenExpiresAt();
+
+  await prisma.$transaction(async (tx) => {
+    await tx.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        familyId,
+        expiresAt,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'LOGIN',
+      newValues: { familyId },
+      context,
+    });
+  });
+
+  return {
+    user: toUserDto(user),
+    rawRefreshToken,
+  };
+}
+
+export async function refreshSession(
+  rawRefreshToken: string | undefined,
+  context: AuditContext,
+): Promise<AuthSessionResult> {
+  if (!rawRefreshToken) {
+    throw unauthorized('Refresh token ausente.');
+  }
+
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const now = new Date();
+
+  const stored = await prisma.refreshToken.findUnique({
+    where: { tokenHash },
+    include: { user: true },
+  });
+
+  if (!stored) {
+    throw unauthorized('Refresh token inválido.');
+  }
+
+  if (stored.revokedAt !== null) {
+    await prisma.$transaction(async (tx) => {
+      await tx.refreshToken.updateMany({
+        where: {
+          familyId: stored.familyId,
+          revokedAt: null,
+        },
+        data: { revokedAt: now },
+      });
+
+      await createAuditLog(tx, {
+        userId: stored.userId,
+        entityType: 'REFRESH_TOKEN',
+        entityId: stored.id,
+        action: 'TOKEN_REUSE_DETECTED',
+        newValues: { familyId: stored.familyId },
+        context,
+      });
+    });
+
+    throw unauthorized(
+      'Reuso de refresh token detectado. Todas as sessões desta família foram revogadas.',
+    );
+  }
+
+  if (
+    stored.expiresAt <= now ||
+    stored.user.deletedAt !== null ||
+    !stored.user.isActive
+  ) {
+    throw unauthorized('Sessão expirada ou usuário inativo.');
+  }
+
+  const nextRawRefreshToken = generateOpaqueToken();
+  const nextTokenHash = hashRefreshToken(nextRawRefreshToken);
+  const nextExpiresAt = getRefreshTokenExpiresAt();
+
+  await prisma.$transaction(async (tx) => {
+    const revoked = await tx.refreshToken.updateMany({
+      where: {
+        id: stored.id,
+        revokedAt: null,
+      },
+      data: { revokedAt: now },
+    });
+
+    if (revoked.count === 0) {
+      await tx.refreshToken.updateMany({
+        where: {
+          familyId: stored.familyId,
+          revokedAt: null,
+        },
+        data: { revokedAt: now },
+      });
+
+      await createAuditLog(tx, {
+        userId: stored.userId,
+        entityType: 'REFRESH_TOKEN',
+        entityId: stored.id,
+        action: 'TOKEN_REUSE_DETECTED',
+        newValues: { familyId: stored.familyId },
+        context,
+      });
+
+      throw unauthorized(
+        'Reuso concorrente de refresh token detectado. Sessão revogada.',
+      );
+    }
+
+    await tx.refreshToken.create({
+      data: {
+        userId: stored.userId,
+        tokenHash: nextTokenHash,
+        familyId: stored.familyId,
+        expiresAt: nextExpiresAt,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      },
+    });
+  });
+
+  return {
+    user: toUserDto(stored.user),
+    rawRefreshToken: nextRawRefreshToken,
+  };
+}
+
+export async function logoutSession(
+  rawRefreshToken: string | undefined,
+  context: AuditContext,
+): Promise<void> {
+  if (!rawRefreshToken) {
+    return;
+  }
+
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const stored = await prisma.refreshToken.findUnique({
+    where: { tokenHash },
+  });
+
+  if (!stored) {
+    return;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (stored.revokedAt === null) {
+      await tx.refreshToken.update({
+        where: { id: stored.id },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    await createAuditLog(tx, {
+      userId: stored.userId,
+      entityType: 'REFRESH_TOKEN',
+      entityId: stored.id,
+      action: 'LOGOUT',
+      newValues: { familyId: stored.familyId },
+      context,
+    });
+  });
+}
+
+export async function getAuthenticatedUser(userId: string): Promise<UserDto> {
+  const user = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      deletedAt: null,
+      isActive: true,
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      createdAt: true,
+    },
+  });
+
+  if (!user) {
+    throw unauthorized('Usuário não encontrado ou inativo.');
+  }
+
+  return toUserDto(user);
+}
