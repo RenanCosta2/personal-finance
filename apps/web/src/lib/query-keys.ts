@@ -3,7 +3,9 @@ import type {
   CategoryType,
   DashboardFilters,
   DateMode,
+  ListGoalsParams,
   ListTransactionsParams,
+  ListWishlistParams,
 } from '@/types/api';
 
 /**
@@ -104,6 +106,20 @@ export const queryKeys = {
     all: ['recurrences'] as const,
     list: (includeInactive: boolean) => ['recurrences', 'list', includeInactive] as const,
   },
+  goals: {
+    all: ['goals'] as const,
+    list: (params?: ListGoalsParams) => ['goals', 'list', params ?? {}] as const,
+    overview: (month: string) => ['goals', 'overview', month] as const,
+  },
+  wishlist: {
+    all: ['wishlist'] as const,
+    list: (month: string, filters?: ListWishlistParams) =>
+      ['wishlist', 'list', month, filters?.status ?? 'all', filters?.priority ?? 'all'] as const,
+  },
+  calendar: {
+    all: ['calendar'] as const,
+    month: (month: string) => ['calendar', 'month', month] as const,
+  },
 };
 
 export async function invalidateFinancialQueries(queryClient: QueryClient): Promise<void> {
@@ -111,7 +127,21 @@ export async function invalidateFinancialQueries(queryClient: QueryClient): Prom
     queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statements.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.goals.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.wishlist.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.calendar.all }),
   ]);
+}
+
+export async function invalidateGoalQueries(queryClient: QueryClient): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.goals.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.wishlist.all }),
+  ]);
+}
+
+export async function invalidateWishlistQueries(queryClient: QueryClient): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: queryKeys.wishlist.all });
 }
 
 export async function invalidateAccountQueries(queryClient: QueryClient): Promise<void> {

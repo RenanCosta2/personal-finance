@@ -1,12 +1,17 @@
 import type {
   AccountType,
   CategoryType,
+  GoalStatus,
+  GoalType,
   PaymentMethod,
   RecurrenceFrequency,
   RecurrenceIntervalUnit,
   StatementStatus,
   TransactionStatus,
   TransactionType,
+  WishlistPriority,
+  WishlistStatus,
+  WishlistTrafficLight,
 } from '@/types/api';
 
 // ============================================================================
@@ -297,4 +302,34 @@ export const RECURRENCE_INTERVAL_UNIT_LABELS: Record<RecurrenceIntervalUnit, str
   WEEK: 'Semana(s)',
   MONTH: 'Mês(es)',
   YEAR: 'Ano(s)',
+};
+
+export const GOAL_TYPE_LABELS: Record<GoalType, string> = {
+  MONTHLY_SAVINGS: 'Meta de Economia Mensal',
+  MONTHLY_SPENDING_CAP: 'Teto de Gastos Mensal',
+  LONG_TERM_SAVINGS: 'Meta Futura (Longo Prazo)',
+};
+
+export const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
+  ACTIVE: 'Ativa',
+  COMPLETED: 'Concluída',
+  ARCHIVED: 'Arquivada',
+};
+
+export const WISHLIST_PRIORITY_LABELS: Record<WishlistPriority, string> = {
+  HIGH: 'Alta',
+  MEDIUM: 'Média',
+  LOW: 'Baixa',
+};
+
+export const WISHLIST_STATUS_LABELS: Record<WishlistStatus, string> = {
+  WANTING: 'Desejando',
+  PURCHASED: 'Comprado',
+  DISCARDED: 'Descartado',
+};
+
+export const WISHLIST_TRAFFIC_LIGHT_LABELS: Record<WishlistTrafficLight, string> = {
+  GREEN: 'Cabe com folga',
+  YELLOW: 'Margem apertada',
+  RED: 'Estoura a meta',
 };

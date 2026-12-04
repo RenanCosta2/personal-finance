@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
+  CalendarDays,
   CreditCard,
   Landmark,
   LayoutDashboard,
@@ -11,8 +12,10 @@ import {
   Plus,
   Repeat,
   Settings,
+  Sparkles,
   Sun,
   Tags,
+  Target,
   Wallet,
   X,
 } from 'lucide-react';
@@ -27,7 +30,10 @@ import { cn } from '@/lib/utils';
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/transactions', label: 'Movimentações', icon: ArrowLeftRight, end: false },
+  { to: '/calendar', label: 'Calendário', icon: CalendarDays, end: false },
   { to: '/cards', label: 'Cartões & Faturas', icon: CreditCard, end: false },
+  { to: '/goals', label: 'Metas', icon: Target, end: false },
+  { to: '/wishlist', label: 'Lista de Desejos', icon: Sparkles, end: false },
   { to: '/accounts', label: 'Contas', icon: Landmark, end: false },
   { to: '/recurrences', label: 'Recorrências', icon: Repeat, end: false },
   { to: '/categories', label: 'Categorias', icon: Tags, end: false },

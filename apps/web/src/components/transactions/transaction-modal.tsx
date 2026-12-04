@@ -41,6 +41,9 @@ interface TransactionModalProps {
   onClose: () => void;
   transaction?: TransactionDto | null;
   defaultType?: TransactionType;
+  defaultStatus?: TransactionStatus;
+  defaultOccurredOn?: string;
+  defaultSettlementOn?: string;
   initialTab?: TransactionModalTab;
 }
 
@@ -64,6 +67,9 @@ export function TransactionModal({
   onClose,
   transaction,
   defaultType = 'EXPENSE',
+  defaultStatus = 'CONFIRMED',
+  defaultOccurredOn,
+  defaultSettlementOn,
   initialTab = 'simple',
 }: TransactionModalProps) {
   const isEditing = Boolean(transaction);
@@ -156,15 +162,17 @@ export function TransactionModal({
       setCreditCardId(transaction.creditCardId ?? '');
       setNotes(transaction.notes ?? '');
     } else {
+      const occurredDefault = defaultOccurredOn || today;
+      const settlementDefault = defaultSettlementOn || occurredDefault;
       setActiveTab(initialTab);
       // Reset Simples
       setType(defaultType);
-      setStatus('CONFIRMED');
+      setStatus(defaultStatus);
       setIsUndefinedAmount(false);
       setAmountCents(null);
       setDescription('');
-      setOccurredOn(today);
-      setSettlementOn(today);
+      setOccurredOn(occurredDefault);
+      setSettlementOn(settlementDefault);
       setPaymentMethod('PIX');
       setCategoryId('');
       setAccountId('');
@@ -175,13 +183,21 @@ export function TransactionModal({
       setInstDescription('');
       setInstTotalAmountCents(null);
       setInstTotalInstallments('3');
-      setInstPurchaseOn(today);
+      setInstPurchaseOn(occurredDefault);
       setInstCreditCardId('');
       setInstCategoryId('');
-      setInstStatus('CONFIRMED');
+      setInstStatus(defaultStatus === 'PENDING' ? 'PENDING' : 'CONFIRMED');
       setInstNotes('');
     }
-  }, [open, transaction, defaultType, initialTab]);
+  }, [
+    open,
+    transaction,
+    defaultType,
+    defaultStatus,
+    defaultOccurredOn,
+    defaultSettlementOn,
+    initialTab,
+  ]);
 
   // Garante categoria selecionada compatível com o tipo (Simples)
   useEffect(() => {

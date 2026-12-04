@@ -15,11 +15,13 @@ import {
   onUnauthorized,
   setAccessToken,
 } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import type {
   AuthResponse,
   ChangePasswordRequest,
   LoginRequest,
   RegisterRequest,
+  UpdateInitialBalanceRequest,
   UpdateProfileRequest,
   UpdateProfileResponse,
   UserDto,
@@ -34,6 +36,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   updateProfile: (payload: UpdateProfileRequest) => Promise<UserDto>;
   changePassword: (payload: ChangePasswordRequest) => Promise<UserDto>;
+  updateInitialBalance: (payload: UpdateInitialBalanceRequest) => Promise<UserDto>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -149,6 +152,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const updateInitialBalance = useCallback(
+    async (payload: UpdateInitialBalanceRequest): Promise<UserDto> => {
+      const response = await apiRequest<UpdateProfileResponse>(
+        '/auth/me/initial-balance',
+        {
+          method: 'PUT',
+          body: payload,
+        },
+      );
+      setUser(response.user);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all });
+      return response.user;
+    },
+    [queryClient],
+  );
+
   const value = useMemo(
     () => ({
       user,
@@ -159,8 +178,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       updateProfile,
       changePassword,
+      updateInitialBalance,
     }),
-    [user, isBootstrapping, login, register, logout, updateProfile, changePassword],
+    [
+      user,
+      isBootstrapping,
+      login,
+      register,
+      logout,
+      updateProfile,
+      changePassword,
+      updateInitialBalance,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -8,9 +8,11 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
+  Landmark,
   Loader2,
   PieChart as PieChartIcon,
   RotateCcw,
+  Settings2,
   SlidersHorizontal,
   TrendingUp,
   Wallet,
@@ -493,6 +495,99 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Patrimônio Acumulado (Net Worth — separado do resultado mensal) */}
+      {summary && summary.netWorth !== null ? (
+        <Card
+          className={cn(
+            'border-[var(--primary)]/25 bg-gradient-to-r from-[var(--surface)] via-[var(--surface)] to-[var(--primary-soft)]/30 transition-opacity duration-200',
+            isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
+          <CardContent className="p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary)]">
+                <Landmark className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Patrimônio Acumulado (Hoje)
+                  </span>
+                  <Link
+                    to="/settings"
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-colors"
+                  >
+                    <Settings2 className="h-3 w-3" />
+                    Ajustar
+                  </Link>
+                </div>
+                <p
+                  className={cn(
+                    'text-2xl sm:text-3xl font-bold tracking-tight tabular-nums',
+                    summary.netWorth.currentBalanceCents >= 0
+                      ? 'text-[var(--text)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {formatCurrency(summary.netWorth.currentBalanceCents)}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  Base: {formatCurrency(summary.netWorth.initialBalanceCents)} em{' '}
+                  {formatIsoDate(summary.netWorth.initialBalanceOn)}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 border-t border-[var(--border)] pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Confirmado no fim do mês
+                </p>
+                <p
+                  className={cn(
+                    'mt-1 text-base font-semibold tabular-nums',
+                    summary.netWorth.periodEndConfirmedBalanceCents >= 0
+                      ? 'text-[var(--text)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {formatCurrency(summary.netWorth.periodEndConfirmedBalanceCents)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Projetado no fim do mês
+                </p>
+                <p
+                  className={cn(
+                    'mt-1 text-base font-semibold tabular-nums',
+                    summary.netWorth.periodEndProjectedBalanceCents >= 0
+                      ? 'text-[var(--primary)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {formatCurrency(summary.netWorth.periodEndProjectedBalanceCents)}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : summary && summary.netWorth === null ? (
+        <div className="flex flex-col gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+            <Landmark className="h-4 w-4 shrink-0 text-[var(--primary)]" />
+            <span>
+              Acompanhe seu patrimônio total acumulado configurando seu saldo inicial.
+            </span>
+          </div>
+          <Link to="/settings" className="shrink-0">
+            <Button size="sm" variant="outline">
+              Configurar saldo inicial
+            </Button>
+          </Link>
+        </div>
+      ) : null}
 
       {/* KPI Cards */}
       <div

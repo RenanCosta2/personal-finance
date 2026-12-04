@@ -11,31 +11,42 @@ import {
   invalidateCategoryQueries,
   invalidateCreditCardQueries,
   invalidateFinancialQueries,
+  invalidateGoalQueries,
   invalidateRecurrenceQueries,
+  invalidateWishlistQueries,
   queryKeys,
   serializeDashboardFilters,
   serializeTransactionsParams,
 } from '@/lib/query-keys';
 import type {
   AccountDto,
+  CalendarResponse,
   CategoryDto,
   CategoryType,
   ConfirmTransactionRequest,
+  ContributeGoalRequest,
   CreateAccountRequest,
   CreateCategoryRequest,
   CreateCreditCardRequest,
+  CreateGoalRequest,
   CreateInstallmentsRequest,
   CreateInstallmentsResponse,
   CreateRecurrenceRequest,
   CreateTransactionRequest,
+  CreateWishlistRequest,
   CreditCardDto,
   DashboardCashflowResponse,
   DashboardFilters,
   DashboardSummaryResponse,
   DataResponse,
   DateMode,
+  FinancialGoalDto,
+  GoalsOverviewResponse,
+  ListGoalsParams,
   ListTransactionsParams,
+  ListWishlistParams,
   MaterializeRecurrencesResponse,
+  PurchaseWishlistRequest,
   RecurrenceRuleDto,
   StatementDetailDto,
   StatementDto,
@@ -44,8 +55,12 @@ import type {
   UpdateAccountRequest,
   UpdateCategoryRequest,
   UpdateCreditCardRequest,
+  UpdateGoalRequest,
   UpdateRecurrenceRequest,
   UpdateTransactionRequest,
+  UpdateWishlistRequest,
+  WishlistItemDto,
+  WishlistListResponse,
 } from '@/types/api';
 
 // ============================================================================
@@ -180,6 +195,60 @@ export function useRecurrences(includeInactive = true) {
       });
       return res.data;
     },
+  });
+}
+
+export function useGoals(params?: ListGoalsParams) {
+  return useQuery({
+    queryKey: queryKeys.goals.list(params),
+    queryFn: async () => {
+      const res = await apiRequest<DataResponse<FinancialGoalDto[]>>('/goals', {
+        query: {
+          type: params?.type,
+          status: params?.status,
+          includeArchived: params?.includeArchived,
+        },
+      });
+      return res.data;
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useGoalsOverview(month: string) {
+  return useQuery({
+    queryKey: queryKeys.goals.overview(month),
+    queryFn: () =>
+      apiRequest<GoalsOverviewResponse>('/goals/overview', {
+        query: { month },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useWishlist(month: string, filters?: ListWishlistParams) {
+  return useQuery({
+    queryKey: queryKeys.wishlist.list(month, filters),
+    queryFn: () =>
+      apiRequest<WishlistListResponse>('/wishlist', {
+        query: {
+          month,
+          status: filters?.status,
+          priority: filters?.priority,
+        },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCalendar(month: string) {
+  return useQuery({
+    queryKey: queryKeys.calendar.month(month),
+    queryFn: () =>
+      apiRequest<CalendarResponse>('/calendar', {
+        query: { month },
+      }),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -584,6 +653,164 @@ export function useMaterializeRecurrences() {
     },
     onSuccess: async () => {
       await invalidateRecurrenceQueries(queryClient);
+    },
+  });
+}
+
+// ============================================================================
+// Mutations — Financial Goals (Fase 2)
+// ============================================================================
+
+export function useCreateGoal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateGoalRequest) => {
+      const res = await apiRequest<DataResponse<FinancialGoalDto>>('/goals', {
+        method: 'POST',
+        body: payload,
+      });
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateGoalQueries(queryClient);
+    },
+  });
+}
+
+export function useUpdateGoal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: UpdateGoalRequest;
+    }) => {
+      const res = await apiRequest<DataResponse<FinancialGoalDto>>(`/goals/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateGoalQueries(queryClient);
+    },
+  });
+}
+
+export function useContributeGoal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: ContributeGoalRequest;
+    }) => {
+      const res = await apiRequest<DataResponse<FinancialGoalDto>>(
+        `/goals/${id}/contribute`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      );
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateGoalQueries(queryClient);
+    },
+  });
+}
+
+export function useDeleteGoal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest<void>(`/goals/${id}`, { method: 'DELETE' });
+    },
+    onSuccess: async () => {
+      await invalidateGoalQueries(queryClient);
+    },
+  });
+}
+
+// ============================================================================
+// Mutations — Wishlist (Fase 2)
+// ============================================================================
+
+export function useCreateWishlistItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateWishlistRequest) => {
+      const res = await apiRequest<DataResponse<WishlistItemDto>>('/wishlist', {
+        method: 'POST',
+        body: payload,
+      });
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateWishlistQueries(queryClient);
+    },
+  });
+}
+
+export function useUpdateWishlistItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: UpdateWishlistRequest;
+    }) => {
+      const res = await apiRequest<DataResponse<WishlistItemDto>>(`/wishlist/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateWishlistQueries(queryClient);
+    },
+  });
+}
+
+export function usePurchaseWishlistItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload?: PurchaseWishlistRequest;
+    }) => {
+      const res = await apiRequest<DataResponse<WishlistItemDto>>(
+        `/wishlist/${id}/purchase`,
+        {
+          method: 'POST',
+          body: payload ?? {},
+        },
+      );
+      return res.data;
+    },
+    onSuccess: async () => {
+      await invalidateWishlistQueries(queryClient);
+    },
+  });
+}
+
+export function useDeleteWishlistItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest<void>(`/wishlist/${id}`, { method: 'DELETE' });
+    },
+    onSuccess: async () => {
+      await invalidateWishlistQueries(queryClient);
     },
   });
 }

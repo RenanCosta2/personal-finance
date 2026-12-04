@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, ShieldAlert, ShieldCheck, User } from 'lucide-react';
+import {
+  KeyRound,
+  Landmark,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
@@ -10,10 +17,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { CurrencyInput } from '@/components/ui/currency-input';
+import { ConfirmDialog } from '@/components/ui/empty-state';
 import { FormField, Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/auth-context';
 import { getFriendlyErrorMessage } from '@/lib/api';
-import { formatTimestampLocal } from '@/lib/format';
+import {
+  formatCurrency,
+  formatIsoDate,
+  formatTimestampLocal,
+  getTodayIsoDate,
+} from '@/lib/format';
+import { cn } from '@/lib/utils';
 import type { UpdateProfileRequest } from '@/types/api';
 
 const profileSchema = z.object({
@@ -49,7 +64,23 @@ const changePasswordSchema = z
   });
 
 export function SettingsPage() {
-  const { user, updateProfile, changePassword } = useAuth();
+  const { user, updateProfile, changePassword, updateInitialBalance } = useAuth();
+
+  // --- Card 0: Patrimônio & Saldo Inicial ---
+  const [balanceSign, setBalanceSign] = useState<'positive' | 'negative'>(() =>
+    (user?.initialBalanceCents ?? 0) < 0 ? 'negative' : 'positive',
+  );
+  const [balanceAbsCents, setBalanceAbsCents] = useState<number | null>(() =>
+    user?.initialBalanceCents !== null && user?.initialBalanceCents !== undefined
+      ? Math.abs(user.initialBalanceCents)
+      : null,
+  );
+  const [balanceOn, setBalanceOn] = useState<string>(
+    () => user?.initialBalanceOn ?? getTodayIsoDate(),
+  );
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+  const [isSavingBalance, setIsSavingBalance] = useState(false);
+  const [confirmRemoveBalanceOpen, setConfirmRemoveBalanceOpen] = useState(false);
 
   // --- Card 1: Dados da Conta ---
   const [name, setName] = useState(user?.name ?? '');
@@ -79,8 +110,77 @@ export function SettingsPage() {
     if (user) {
       setName(user.name);
       setEmail(user.email);
+      if (user.initialBalanceCents !== null && user.initialBalanceOn !== null) {
+        setBalanceSign(user.initialBalanceCents < 0 ? 'negative' : 'positive');
+        setBalanceAbsCents(Math.abs(user.initialBalanceCents));
+        setBalanceOn(user.initialBalanceOn);
+      } else {
+        setBalanceSign('positive');
+        setBalanceAbsCents(null);
+        setBalanceOn(getTodayIsoDate());
+      }
     }
   }, [user]);
+
+  const hasInitialBalanceConfigured =
+    user?.initialBalanceCents !== null &&
+    user?.initialBalanceCents !== undefined &&
+    Boolean(user?.initialBalanceOn);
+
+  const computedSignedCents =
+    balanceAbsCents === null
+      ? null
+      : balanceSign === 'negative' && balanceAbsCents > 0
+        ? -balanceAbsCents
+        : balanceAbsCents;
+
+  const handleSaveInitialBalance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBalanceError(null);
+
+    if (computedSignedCents === null || !Number.isSafeInteger(computedSignedCents)) {
+      setBalanceError('Informe um valor válido em reais (pode ser 0, positivo ou negativo).');
+      return;
+    }
+    if (!balanceOn || !/^\d{4}-\d{2}-\d{2}$/.test(balanceOn)) {
+      setBalanceError('Informe uma data de referência válida.');
+      return;
+    }
+
+    setIsSavingBalance(true);
+    try {
+      await updateInitialBalance({
+        initialBalanceCents: computedSignedCents,
+        initialBalanceOn: balanceOn,
+      });
+      toast.success('Saldo inicial salvo! Seu patrimônio acumulado já está atualizado.');
+    } catch (error) {
+      setBalanceError(
+        getFriendlyErrorMessage(error, 'Não foi possível salvar o saldo inicial.'),
+      );
+    } finally {
+      setIsSavingBalance(false);
+    }
+  };
+
+  const handleRemoveInitialBalance = async () => {
+    setIsSavingBalance(true);
+    setBalanceError(null);
+    try {
+      await updateInitialBalance({
+        initialBalanceCents: null,
+        initialBalanceOn: null,
+      });
+      setConfirmRemoveBalanceOpen(false);
+      toast.success('Saldo inicial removido.');
+    } catch (error) {
+      toast.error(
+        getFriendlyErrorMessage(error, 'Não foi possível remover o saldo inicial.'),
+      );
+    } finally {
+      setIsSavingBalance(false);
+    }
+  };
 
   const normalizedCurrentEmail = (user?.email ?? '').trim().toLowerCase();
   const normalizedTypedEmail = email.trim().toLowerCase();
@@ -197,9 +297,172 @@ export function SettingsPage() {
           Configurações
         </h1>
         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-          Gerencie seus dados cadastrais e a segurança de acesso da sua conta.
+          Gerencie seu patrimônio inicial, dados cadastrais e segurança de acesso da conta.
         </p>
       </div>
+
+      {/* Card Patrimônio & Saldo Inicial */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--income-soft)] text-[var(--income)]">
+                <Landmark className="h-4 w-4" />
+              </div>
+              <div>
+                <CardTitle>Patrimônio & Saldo Inicial</CardTitle>
+                <CardDescription>
+                  Base para o cálculo automático do seu patrimônio acumulado no Dashboard.
+                </CardDescription>
+              </div>
+            </div>
+
+            {hasInitialBalanceConfigured &&
+              user?.initialBalanceCents !== null &&
+              user?.initialBalanceOn && (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]/60 px-3 py-1.5 text-xs tabular-nums">
+                  <span className="text-[var(--text-muted)]">Base atual: </span>
+                  <strong
+                    className={cn(
+                      user.initialBalanceCents >= 0
+                        ? 'text-[var(--income)]'
+                        : 'text-[var(--expense)]',
+                    )}
+                  >
+                    {formatCurrency(user.initialBalanceCents)}
+                  </strong>
+                  <span className="text-[var(--text-muted)]">
+                    {' '}
+                    em {formatIsoDate(user.initialBalanceOn)}
+                  </span>
+                </div>
+              )}
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          <form onSubmit={handleSaveInitialBalance} noValidate className="space-y-4">
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              Informe quanto dinheiro você tinha disponível na data de referência. O sistema
+              calculará automaticamente seu patrimônio acumulado somando receitas e despesas
+              confirmadas a partir dessa data.
+            </p>
+
+            {balanceError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--expense)]/30 bg-[var(--expense-soft)] px-3.5 py-2.5 text-xs text-[var(--expense)]"
+              >
+                {balanceError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-end">
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  Natureza do saldo
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBalanceSign('positive')}
+                    className={cn(
+                      'flex h-9 items-center justify-center rounded-lg border text-xs font-medium transition-all duration-150 cursor-pointer',
+                      balanceSign === 'positive'
+                        ? 'border-[var(--income)] bg-[var(--income-soft)] text-[var(--income)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:text-[var(--text)]',
+                    )}
+                  >
+                    Positivo / 0
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBalanceSign('negative')}
+                    className={cn(
+                      'flex h-9 items-center justify-center rounded-lg border text-xs font-medium transition-all duration-150 cursor-pointer',
+                      balanceSign === 'negative'
+                        ? 'border-[var(--expense)] bg-[var(--expense-soft)] text-[var(--expense)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:text-[var(--text)]',
+                    )}
+                  >
+                    Negativo (-)
+                  </button>
+                </div>
+              </div>
+
+              <FormField
+                label="Valor na data de referência"
+                htmlFor="settings-initial-balance"
+                required
+              >
+                <CurrencyInput
+                  id="settings-initial-balance"
+                  valueCents={balanceAbsCents}
+                  onChangeCents={setBalanceAbsCents}
+                  placeholder="0,00"
+                />
+              </FormField>
+
+              <FormField
+                label="Data de Referência"
+                htmlFor="settings-initial-date"
+                required
+              >
+                <Input
+                  id="settings-initial-date"
+                  type="date"
+                  value={balanceOn}
+                  onChange={(e) => setBalanceOn(e.target.value)}
+                  className="tabular-nums"
+                  required
+                />
+              </FormField>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+              <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                {computedSignedCents !== null ? (
+                  <>
+                    Saldo a salvar:{' '}
+                    <strong
+                      className={cn(
+                        computedSignedCents >= 0
+                          ? 'text-[var(--income)]'
+                          : 'text-[var(--expense)]',
+                      )}
+                    >
+                      {formatCurrency(computedSignedCents)}
+                    </strong>
+                  </>
+                ) : (
+                  'Digite um valor (ex.: 1.500,00 ou 0,00)'
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {hasInitialBalanceConfigured && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isSavingBalance}
+                    onClick={() => setConfirmRemoveBalanceOpen(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-[var(--expense)]" />
+                    Remover saldo inicial
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  disabled={computedSignedCents === null || isSavingBalance}
+                  isLoading={isSavingBalance}
+                >
+                  Salvar saldo inicial
+                </Button>
+              </div>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">
         {/* Card 1 — Dados da Conta */}
@@ -420,6 +683,16 @@ export function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmRemoveBalanceOpen}
+        onClose={() => setConfirmRemoveBalanceOpen(false)}
+        onConfirm={() => void handleRemoveInitialBalance()}
+        title="Remover saldo inicial"
+        description="Deseja remover seu saldo inicial? O card de patrimônio acumulado deixará de ser exibido no Dashboard até que você configure novamente."
+        confirmLabel="Remover"
+        isLoading={isSavingBalance}
+      />
     </div>
   );
 }

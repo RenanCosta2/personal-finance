@@ -8,14 +8,17 @@ import {
 import { AuthProvider } from '@/contexts/auth-context';
 import { ThemeProvider, useTheme } from '@/contexts/theme-context';
 import { AccountsPage } from '@/pages/accounts-page';
+import { CalendarPage } from '@/pages/calendar-page';
 import { CardsPage } from '@/pages/cards-page';
 import { CategoriesPage } from '@/pages/categories-page';
 import { DashboardPage } from '@/pages/dashboard-page';
+import { GoalsPage } from '@/pages/goals-page';
 import { LoginPage } from '@/pages/login-page';
 import { RecurrencesPage } from '@/pages/recurrences-page';
 import { RegisterPage } from '@/pages/register-page';
 import { SettingsPage } from '@/pages/settings-page';
 import { TransactionsPage } from '@/pages/transactions-page';
+import { WishlistPage } from '@/pages/wishlist-page';
 
 function ThemedToaster() {
   const { theme } = useTheme();
@@ -53,7 +56,10 @@ export function App() {
               <Route element={<AppLayout />}>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/calendar" element={<CalendarPage />} />
                 <Route path="/cards" element={<CardsPage />} />
+                <Route path="/goals" element={<GoalsPage />} />
+                <Route path="/wishlist" element={<WishlistPage />} />
                 <Route path="/accounts" element={<AccountsPage />} />
                 <Route path="/recurrences" element={<RecurrencesPage />} />
                 <Route path="/categories" element={<CategoriesPage />} />

@@ -26,6 +26,12 @@ export type StatementStatus = 'OPEN' | 'CLOSED' | 'PAID';
 export type RecurrenceFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'CUSTOM';
 export type RecurrenceIntervalUnit = 'DAY' | 'WEEK' | 'MONTH' | 'YEAR';
 export type DateMode = 'settlement' | 'occurred';
+export type GoalType = 'MONTHLY_SAVINGS' | 'MONTHLY_SPENDING_CAP' | 'LONG_TERM_SAVINGS';
+export type GoalStatus = 'ACTIVE' | 'COMPLETED' | 'ARCHIVED';
+export type WishlistPriority = 'LOW' | 'MEDIUM' | 'HIGH';
+export type WishlistStatus = 'WANTING' | 'PURCHASED' | 'DISCARDED';
+export type WishlistTrafficLight = 'GREEN' | 'YELLOW' | 'RED';
+export type CalendarEventKind = 'TRANSACTION' | 'STATEMENT_DUE' | 'STATEMENT_CLOSING';
 
 export type ApiErrorCode =
   | 'VALIDATION_ERROR'
@@ -74,6 +80,8 @@ export interface UserDto {
   name: string;
   email: string;
   role: UserRole;
+  initialBalanceCents: number | null;
+  initialBalanceOn: string | null;
   createdAt: string;
 }
 
@@ -106,6 +114,11 @@ export interface UpdateProfileResponse {
 export interface ChangePasswordRequest {
   currentPassword: string;
   newPassword: string;
+}
+
+export interface UpdateInitialBalanceRequest {
+  initialBalanceCents: number | null;
+  initialBalanceOn: string | null;
 }
 
 // --- Accounts ---
@@ -484,6 +497,14 @@ export interface DashboardUpcomingPendingItem {
   paymentMethod: PaymentMethod;
 }
 
+export interface DashboardNetWorthDto {
+  initialBalanceCents: number;
+  initialBalanceOn: string;
+  currentBalanceCents: number;
+  periodEndConfirmedBalanceCents: number;
+  periodEndProjectedBalanceCents: number;
+}
+
 export interface DashboardSummaryResponse {
   period: {
     month: string;
@@ -502,6 +523,7 @@ export interface DashboardSummaryResponse {
     balanceProjectedCents: number;
     undefinedPendingCount: number;
   };
+  netWorth: DashboardNetWorthDto | null;
   expensesByCategory: DashboardCategoryItem[];
   incomesByCategory: DashboardCategoryItem[];
   statements: DashboardStatementItem[];
@@ -522,4 +544,247 @@ export interface DashboardCashflowResponse {
   dateMode: DateMode;
   series: DashboardCashflowPoint[];
   appliedFilters: DashboardAppliedFilters;
+}
+
+// --- Financial Goals (Fase 2) ---
+export interface FinancialGoalDto {
+  id: string;
+  type: GoalType;
+  status: GoalStatus;
+  name: string;
+  targetAmountCents: number;
+  currentAmountCents: number;
+  currency: string;
+  referenceYear: number | null;
+  referenceMonth: number | null;
+  targetOn: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LongTermGoalOverviewDto extends FinancialGoalDto {
+  remainingAmountCents: number;
+  progressPercentage: number;
+  monthsRemaining: number;
+  suggestedMonthlyContributionCents: number;
+}
+
+export interface MonthlySavingsOverviewDto {
+  goal: FinancialGoalDto;
+  isDefault: boolean;
+  targetAmountCents: number;
+  projectedSavingsCents: number;
+  percentage: number;
+  remainingToGoalCents: number;
+  isOnTrack: boolean;
+}
+
+export interface MonthlySpendingCapOverviewDto {
+  goal: FinancialGoalDto;
+  isDefault: boolean;
+  targetAmountCents: number;
+  expenseTotalCents: number;
+  percentage: number;
+  remainingBudgetCents: number;
+  isExceeded: boolean;
+}
+
+export interface GoalsOverviewResponse {
+  month: string;
+  monthlyFlow: {
+    incomeConfirmedCents: number;
+    incomePendingCents: number;
+    incomeTotalCents: number;
+    expenseConfirmedCents: number;
+    expensePendingCents: number;
+    expenseTotalCents: number;
+    confirmedSavingsCents: number;
+    projectedSavingsCents: number;
+    undefinedPendingCount: number;
+    availableForWishlistCents: number;
+  };
+  monthlySavings: MonthlySavingsOverviewDto | null;
+  monthlySpendingCap: MonthlySpendingCapOverviewDto | null;
+  longTermGoals: LongTermGoalOverviewDto[];
+}
+
+export interface ListGoalsParams {
+  type?: GoalType;
+  status?: GoalStatus;
+  includeArchived?: boolean;
+}
+
+export interface CreateGoalRequest {
+  type: GoalType;
+  name: string;
+  targetAmountCents: number;
+  currentAmountCents?: number;
+  referenceYear?: number | null;
+  referenceMonth?: number | null;
+  targetOn?: string | null;
+  notes?: string | null;
+  replaceExisting?: boolean;
+}
+
+export interface UpdateGoalRequest {
+  name?: string;
+  targetAmountCents?: number;
+  currentAmountCents?: number;
+  targetOn?: string | null;
+  status?: GoalStatus;
+  notes?: string | null;
+}
+
+export interface ContributeGoalRequest {
+  deltaCents: number;
+}
+
+// --- Wishlist (Fase 2) ---
+export interface WishlistViabilityDto {
+  monthlyImpactCents: number;
+  remainingAfterPurchaseCents: number;
+  remainingMarginPercent: number;
+  trafficLight: WishlistTrafficLight;
+  reason: string;
+  hasUndefinedPendingWarning: boolean;
+}
+
+export interface WishlistItemDto {
+  id: string;
+  name: string;
+  priceCents: number;
+  plannedInstallments: number;
+  currency: string;
+  priority: WishlistPriority;
+  status: WishlistStatus;
+  targetMonth: string | null;
+  url: string | null;
+  notes: string | null;
+  purchasedAt: string | null;
+  purchasedTransactionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WishlistItemWithViabilityDto extends WishlistItemDto {
+  viability: WishlistViabilityDto;
+}
+
+export interface WishlistContextDto {
+  month: string;
+  availableForWishlistCents: number;
+  monthlySavingsTargetCents: number | null;
+  monthlySpendingCapCents: number | null;
+  undefinedPendingCount: number;
+}
+
+export interface WishlistListResponse {
+  context: WishlistContextDto;
+  data: WishlistItemWithViabilityDto[];
+}
+
+export interface ListWishlistParams {
+  status?: WishlistStatus;
+  priority?: WishlistPriority;
+}
+
+export interface CreateWishlistRequest {
+  name: string;
+  priceCents: number;
+  plannedInstallments?: number;
+  priority?: WishlistPriority;
+  targetMonth?: string | null;
+  url?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateWishlistRequest {
+  name?: string;
+  priceCents?: number;
+  plannedInstallments?: number;
+  priority?: WishlistPriority;
+  status?: WishlistStatus;
+  targetMonth?: string | null;
+  url?: string | null;
+  notes?: string | null;
+}
+
+export interface PurchaseWishlistRequest {
+  purchasedTransactionId?: string | null;
+}
+
+// --- Unified Calendar (Fase 2) ---
+export interface CalendarTransactionEventDto {
+  kind: 'TRANSACTION';
+  id: string;
+  date: string;
+  type: TransactionType;
+  status: TransactionStatus;
+  description: string;
+  amountCents: number | null;
+  paymentMethod: PaymentMethod;
+  category: CategorySummaryDto;
+  account: AccountSummaryDto | null;
+  creditCard: CreditCardSummaryDto | null;
+  isRecurrent: boolean;
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+}
+
+export interface CalendarStatementDueEventDto {
+  kind: 'STATEMENT_DUE';
+  id: string;
+  statementId: string;
+  creditCardId: string;
+  cardName: string;
+  date: string;
+  closingOn: string;
+  status: StatementStatus;
+  totalAmountCents: number;
+  itemsCount: number;
+}
+
+export interface CalendarStatementClosingEventDto {
+  kind: 'STATEMENT_CLOSING';
+  id: string;
+  statementId: string;
+  creditCardId: string;
+  cardName: string;
+  date: string;
+  dueOn: string;
+  status: StatementStatus;
+  totalAmountCents: number;
+  itemsCount: number;
+}
+
+export type CalendarEventDto =
+  | CalendarTransactionEventDto
+  | CalendarStatementDueEventDto
+  | CalendarStatementClosingEventDto;
+
+export interface CalendarDayDto {
+  date: string;
+  incomeTotalCents: number;
+  expenseTotalCents: number;
+  hasPending: boolean;
+  hasUndefinedAmount: boolean;
+  events: CalendarEventDto[];
+}
+
+export interface CalendarSummaryDto {
+  month: string;
+  from: string;
+  to: string;
+  totalEvents: number;
+  pendingCount: number;
+  undefinedAmountCount: number;
+  statementsDueCount: number;
+  incomeTotalCents: number;
+  expenseTotalCents: number;
+}
+
+export interface CalendarResponse {
+  summary: CalendarSummaryDto;
+  days: CalendarDayDto[];
 }
