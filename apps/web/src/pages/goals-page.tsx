@@ -62,6 +62,7 @@ import type {
 
 type MonthlyScope = 'default' | 'month';
 type ContributeKind = 'deposit' | 'withdraw';
+type MobileGoalsTab = 'monthly' | 'long_term';
 
 function parseYearMonthParts(yearMonth: string): { year: number; month: number } {
   const [yStr, mStr] = yearMonth.split('-');
@@ -75,6 +76,7 @@ function parseYearMonthParts(yearMonth: string): { year: number; month: number }
 
 export function GoalsPage() {
   const [month, setMonth] = useState<string>(getCurrentYearMonth);
+  const [mobileTab, setMobileTab] = useState<MobileGoalsTab>('monthly');
 
   // Modal Criar / Editar Meta
   const [goalModalOpen, setGoalModalOpen] = useState(false);
@@ -308,17 +310,17 @@ export function GoalsPage() {
   const longTermGoals = overview?.longTermGoals ?? [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       {/* Indicador discreto de atualização */}
-      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-3 lg:-mb-4">
         {isUpdating && (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
         )}
       </div>
 
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="hidden lg:block">
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
               Metas Financeiras
@@ -335,13 +337,62 @@ export function GoalsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <MonthSelector month={month} onChange={setMonth} />
-          <Button onClick={() => openCreateModal('MONTHLY_SAVINGS', 'default')}>
+        <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end lg:gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <MonthSelector month={month} onChange={setMonth} />
+            {isUpdating && (
+              <Loader2
+                className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)] lg:hidden"
+                aria-label="Atualizando metas"
+              />
+            )}
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0 lg:h-9 lg:px-3.5 lg:text-sm"
+            onClick={() => openCreateModal('MONTHLY_SAVINGS', 'default')}
+          >
             <Plus className="h-4 w-4" />
-            Nova Meta
+            <span className="sm:hidden">Nova</span>
+            <span className="hidden sm:inline">Nova Meta</span>
           </Button>
         </div>
+      </div>
+
+      {/* Mobile: Abas internas (evita rolar 2 seções longas; no desktop ambas ficam visíveis) */}
+      <div
+        role="tablist"
+        aria-label="Seções de metas"
+        className="grid grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 lg:hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'monthly'}
+          onClick={() => setMobileTab('monthly')}
+          className={cn(
+            'rounded-lg py-2 text-xs font-medium transition-all cursor-pointer',
+            mobileTab === 'monthly'
+              ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]',
+          )}
+        >
+          Metas do Mês
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'long_term'}
+          onClick={() => setMobileTab('long_term')}
+          className={cn(
+            'rounded-lg py-2 text-xs font-medium transition-all cursor-pointer tabular-nums',
+            mobileTab === 'long_term'
+              ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]',
+          )}
+        >
+          Longo Prazo ({longTermGoals.length})
+        </button>
       </div>
 
       {/* Seção 1 — Metas do Mês */}
@@ -349,16 +400,17 @@ export function GoalsPage() {
         className={cn(
           'space-y-3 transition-opacity duration-200',
           isUpdating ? 'opacity-75' : 'opacity-100',
+          mobileTab !== 'monthly' && 'hidden lg:block',
         )}
       >
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+        <h2 className="hidden lg:block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           Metas de {formatYearMonth(month)}
         </h2>
 
         {isInitialLoading ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 lg:gap-4 lg:grid-cols-3">
             {Array.from({ length: 3 }).map((_, i) => (
-              <Card key={i} className="p-5 space-y-3">
+              <Card key={i} className="p-4 lg:p-5 space-y-3">
                 <Skeleton className="h-4 w-40" />
                 <Skeleton className="h-7 w-32" />
                 <Skeleton className="h-2.5 w-full" />
@@ -367,7 +419,7 @@ export function GoalsPage() {
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 lg:gap-4 lg:grid-cols-3">
             {/* 1. Meta de Economia Mensal */}
             <Card className="flex flex-col justify-between">
               <CardHeader className="pb-2">
@@ -718,11 +770,15 @@ export function GoalsPage() {
         className={cn(
           'space-y-3 transition-opacity duration-200',
           isUpdating ? 'opacity-75' : 'opacity-100',
+          mobileTab !== 'long_term' && 'hidden lg:block',
         )}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Metas Futuras de Longo Prazo ({longTermGoals.length})
+            <span className="lg:hidden">Objetivos ({longTermGoals.length})</span>
+            <span className="hidden lg:inline">
+              Metas Futuras de Longo Prazo ({longTermGoals.length})
+            </span>
           </h2>
           <Button
             size="sm"

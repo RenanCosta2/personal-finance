@@ -54,6 +54,7 @@ import {
   type MultiSelectOption,
 } from '@/components/ui/multi-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs } from '@/components/ui/tabs';
 import { useTheme } from '@/contexts/theme-context';
 import {
   useAccounts,
@@ -84,6 +85,13 @@ import type {
   StatementStatus,
   TransactionType,
 } from '@/types/api';
+
+type MobileDashboardTab = 'overview' | 'charts';
+
+const MOBILE_DASHBOARD_TABS = [
+  { value: 'overview' as const, label: 'Pendências & Faturas' },
+  { value: 'charts' as const, label: 'Gráficos & Análise' },
+];
 
 const DASHBOARD_TYPE_OPTIONS: readonly MultiSelectOption[] = [
   { value: 'EXPENSE', label: 'Despesa', color: '#e11d48' },
@@ -124,6 +132,7 @@ export function DashboardPage() {
   const { theme } = useTheme();
   const [month, setMonth] = useState<string>(getCurrentYearMonth);
   const [dateMode, setDateMode] = useState<DateMode>('settlement');
+  const [mobileTab, setMobileTab] = useState<MobileDashboardTab>('overview');
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
 
   // Filtros opcionais do Dashboard (recolhidos por padrão — visão geral completa)
@@ -287,7 +296,6 @@ export function DashboardPage() {
     }));
   }, [cashflowQuery.data]);
 
-  // Cores de gráfico sincronizadas com o tema atual para contraste impecável
   const chartColors = useMemo(
     () => ({
       grid: theme === 'dark' ? '#27272a' : '#e2e8f0',
@@ -306,17 +314,17 @@ export function DashboardPage() {
   const closeConfirmModal = useCallback(() => setConfirmTarget(null), []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       {/* Indicador discreto de atualização sem saltos de layout */}
-      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-3 lg:-mb-4">
         {isAnyUpdating && (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
         )}
       </div>
 
-      {/* Header & Controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      {/* Header & Controls — Enxuto no mobile, completo no desktop */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="hidden lg:block">
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
               Dashboard Mensal
@@ -335,36 +343,50 @@ export function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <MonthSelector month={month} onChange={setMonth} />
-          <DateModeToggle value={dateMode} onChange={setDateMode} />
-          <Button
-            variant={filtersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
-            onClick={() => setFiltersOpen((prev) => !prev)}
-            aria-expanded={filtersOpen}
-            className={cn(
-              activeFilterCount > 0 &&
-                'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50 text-[var(--text)]',
-            )}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Filtros</span>
-            {activeFilterCount > 0 && (
-              <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-semibold text-[var(--primary-foreground)] tabular-nums">
-                {activeFilterCount}
-              </span>
-            )}
-          </Button>
+        {/* Controles compactos: linha única de mês + filtros no mobile, alinhados no desktop */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between lg:justify-end">
+          <div className="flex items-center justify-between gap-2 sm:justify-start">
+            <MonthSelector
+              month={month}
+              onChange={setMonth}
+              className="flex-1 sm:flex-initial justify-between"
+            />
+
+            <Button
+              variant={filtersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+              onClick={() => setFiltersOpen((prev) => !prev)}
+              aria-expanded={filtersOpen}
+              className={cn(
+                'h-9 shrink-0',
+                activeFilterCount > 0 &&
+                  'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50 text-[var(--text)]',
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filtros</span>
+              {activeFilterCount > 0 && (
+                <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-semibold text-[var(--primary-foreground)] tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </Button>
+          </div>
+
+          <DateModeToggle
+            value={dateMode}
+            onChange={setDateMode}
+            className="w-full grid grid-cols-2 sm:w-auto sm:inline-flex"
+          />
         </div>
       </div>
 
       {/* Painel Recolhível de Filtros Opcionais */}
       {filtersOpen && (
         <Card className="page-enter">
-          <CardContent className="p-4 space-y-3">
+          <CardContent className="p-3.5 sm:p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[var(--text-secondary)]">
-                Filtrar indicadores, gráficos, faturas e pendências do Dashboard
+                Filtrar indicadores, gráficos, faturas e pendências
               </p>
               {activeFilterCount > 0 && (
                 <Button size="sm" variant="ghost" onClick={clearAllFilters}>
@@ -374,7 +396,7 @@ export function DashboardPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-3 xl:grid-cols-6">
               <MultiSelect
                 label="Categorias"
                 options={categoryOptions}
@@ -390,6 +412,7 @@ export function DashboardPage() {
                 onChange={setAccountIds}
                 searchable
                 searchPlaceholder="Buscar conta..."
+                align="right"
               />
               <MultiSelect
                 label="Cartões"
@@ -402,6 +425,7 @@ export function DashboardPage() {
                 options={DASHBOARD_TYPE_OPTIONS}
                 selected={types}
                 onChange={(next) => setTypes(next as TransactionType[])}
+                align="right"
               />
               <MultiSelect
                 label="Status"
@@ -423,15 +447,15 @@ export function DashboardPage() {
 
       {/* Barra Discreta de Chips de Filtros Ativos */}
       {activeFilterCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary-soft)]/40 px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-semibold text-[var(--primary)]">
-              Visão filtrada:
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary-soft)]/40 px-3 py-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+            <span className="mr-0.5 shrink-0 text-[11px] font-semibold text-[var(--primary)]">
+              Filtrado:
             </span>
             {activeChips.map((chip) => (
               <span
                 key={chip.key}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
               >
                 <span>{chip.label}</span>
                 <button
@@ -446,57 +470,15 @@ export function DashboardPage() {
             ))}
           </div>
 
-          <Button size="sm" variant="ghost" onClick={clearAllFilters}>
+          <Button size="sm" variant="ghost" onClick={clearAllFilters} className="shrink-0">
             <RotateCcw className="h-3.5 w-3.5" />
-            Limpar filtros (voltar à visão geral)
+            <span className="hidden sm:inline">Limpar filtros (voltar à visão geral)</span>
+            <span className="sm:hidden">Limpar</span>
           </Button>
         </div>
       )}
 
-      {/* Amber Alert Banner for Undefined Pending Transactions */}
-      {summary && summary.totals.undefinedPendingCount > 0 && (
-        <div
-          role="status"
-          className={cn(
-            'flex flex-col gap-3 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between transition-opacity duration-200',
-            isSummaryUpdating ? 'opacity-75' : 'opacity-100',
-          )}
-        >
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--pending)]" />
-            <div className="text-xs leading-relaxed">
-              <p className="font-semibold text-[var(--text)]">
-                {summary.totals.undefinedPendingCount === 1
-                  ? '1 lançamento previsto neste mês está com valor a definir.'
-                  : `${summary.totals.undefinedPendingCount} lançamentos previstos neste mês estão com valor a definir.`}
-              </p>
-              <p className="text-[var(--text-secondary)]">
-                Lançamentos sem valor não entram nos totais projetados até serem confirmados.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {firstUndefinedPending ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setConfirmTarget(firstUndefinedPending)}
-              >
-                Confirmar agora
-              </Button>
-            ) : (
-              <Link to={`/transactions?month=${month}&status=PENDING`}>
-                <Button size="sm" variant="secondary">
-                  Ver pendentes
-                </Button>
-              </Link>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Patrimônio Acumulado (Net Worth — separado do resultado mensal) */}
+      {/* Hero Card — Patrimônio Acumulado (compacto no mobile, expandido no desktop) */}
       {summary && summary.netWorth !== null ? (
         <Card
           className={cn(
@@ -504,43 +486,46 @@ export function DashboardPage() {
             isSummaryUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
-          <CardContent className="p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary)]">
-                <Landmark className="h-5 w-5" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Patrimônio Acumulado (Hoje)
-                  </span>
-                  <Link
-                    to="/settings"
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-colors"
-                  >
-                    <Settings2 className="h-3 w-3" />
-                    Ajustar
-                  </Link>
+          <CardContent className="p-3.5 lg:p-5 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center justify-between gap-3 lg:items-start">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 lg:h-11 lg:w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary)]">
+                  <Landmark className="h-4 w-4 lg:h-5 lg:w-5" />
                 </div>
-                <p
-                  className={cn(
-                    'text-2xl sm:text-3xl font-bold tracking-tight tabular-nums',
-                    summary.netWorth.currentBalanceCents >= 0
-                      ? 'text-[var(--text)]'
-                      : 'text-[var(--expense)]',
-                  )}
-                >
-                  {formatCurrency(summary.netWorth.currentBalanceCents)}
-                </p>
-                <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                  Base: {formatCurrency(summary.netWorth.initialBalanceCents)} em{' '}
-                  {formatIsoDate(summary.netWorth.initialBalanceOn)}
-                </p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] lg:text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Patrimônio Atual
+                    </span>
+                    <Link
+                      to="/settings"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-colors"
+                    >
+                      <Settings2 className="h-3 w-3" />
+                      Ajustar
+                    </Link>
+                  </div>
+                  <p
+                    className={cn(
+                      'text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight tabular-nums',
+                      summary.netWorth.currentBalanceCents >= 0
+                        ? 'text-[var(--text)]'
+                        : 'text-[var(--expense)]',
+                    )}
+                  >
+                    {formatCurrency(summary.netWorth.currentBalanceCents)}
+                  </p>
+                  <p className="hidden lg:block text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
+                    Base: {formatCurrency(summary.netWorth.initialBalanceCents)} em{' '}
+                    {formatIsoDate(summary.netWorth.initialBalanceOn)}
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:gap-5 border-t border-[var(--border)] pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-              <div>
+            {/* Projeções: compactas em linha única no mobile, 2 colunas no desktop */}
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-2 text-xs lg:grid lg:grid-cols-2 lg:gap-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+              <div className="hidden lg:block">
                 <p className="text-[11px] text-[var(--text-muted)]">
                   Confirmado no fim do mês
                 </p>
@@ -555,13 +540,13 @@ export function DashboardPage() {
                   {formatCurrency(summary.netWorth.periodEndConfirmedBalanceCents)}
                 </p>
               </div>
-              <div>
+              <div className="flex w-full items-center justify-between lg:block">
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Projetado no fim do mês
+                  Projetado fim do mês
                 </p>
                 <p
                   className={cn(
-                    'mt-1 text-base font-semibold tabular-nums',
+                    'text-sm lg:mt-1 lg:text-base font-semibold tabular-nums',
                     summary.netWorth.periodEndProjectedBalanceCents >= 0
                       ? 'text-[var(--primary)]'
                       : 'text-[var(--expense)]',
@@ -574,94 +559,102 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       ) : summary && summary.netWorth === null ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+        <div className="flex items-center justify-between gap-2.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/70 px-3 py-2.5 lg:px-4 lg:py-3">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
             <Landmark className="h-4 w-4 shrink-0 text-[var(--primary)]" />
-            <span>
-              Acompanhe seu patrimônio total acumulado configurando seu saldo inicial.
+            <span className="truncate sm:whitespace-normal">
+              Configure seu saldo inicial para acompanhar seu patrimônio.
             </span>
           </div>
           <Link to="/settings" className="shrink-0">
             <Button size="sm" variant="outline">
-              Configurar saldo inicial
+              Configurar
             </Button>
           </Link>
         </div>
       ) : null}
 
-      {/* KPI Cards */}
+      {/* KPI Cards — Grade 2×2 compacta no mobile, 4 colunas no desktop */}
       <div
         className={cn(
-          'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 transition-opacity duration-200',
+          'grid grid-cols-2 gap-2.5 lg:gap-4 xl:grid-cols-4 transition-opacity duration-200',
           isSummaryUpdating ? 'opacity-75' : 'opacity-100',
         )}
       >
         {isInitialSummaryLoading ? (
           Array.from({ length: 4 }).map((_, idx) => (
-            <Card key={idx} className="p-5 space-y-3">
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="h-7 w-36" />
-              <Skeleton className="h-3 w-44" />
+            <Card key={idx} className="p-3.5 lg:p-5 space-y-2.5">
+              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="h-6 w-28" />
+              <Skeleton className="h-3 w-32" />
             </Card>
           ))
         ) : summary ? (
           <>
             {/* Receitas */}
             <Card>
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[var(--text-muted)]">
-                    Receitas do Mês
+              <CardContent className="p-3 lg:p-5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] lg:text-xs font-medium text-[var(--text-muted)] truncate">
+                    Receitas
                   </span>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
-                    <ArrowUpRight className="h-4 w-4" />
+                  <div className="flex h-6 w-6 lg:h-8 lg:w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
+                    <ArrowUpRight className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </div>
                 </div>
-                <p className="mt-3 text-2xl font-semibold tracking-tight text-[var(--income)] tabular-nums">
+                <p className="mt-1.5 lg:mt-3 text-base sm:text-lg lg:text-2xl font-semibold tracking-tight text-[var(--income)] tabular-nums truncate">
                   {formatCurrency(summary.totals.incomeTotalCents)}
                 </p>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
-                  <span>Confirmado: {formatCurrency(summary.totals.incomeConfirmedCents)}</span>
-                  <span>Previsto: {formatCurrency(summary.totals.incomePendingCents)}</span>
+                <div className="mt-1 lg:mt-2 flex items-center justify-between text-[10px] lg:text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span className="truncate">
+                    Conf.: {formatCurrencyCompact(summary.totals.incomeConfirmedCents)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    Prev.: {formatCurrencyCompact(summary.totals.incomePendingCents)}
+                  </span>
                 </div>
               </CardContent>
             </Card>
 
             {/* Despesas */}
             <Card>
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[var(--text-muted)]">
-                    Despesas do Mês
+              <CardContent className="p-3 lg:p-5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] lg:text-xs font-medium text-[var(--text-muted)] truncate">
+                    Despesas
                   </span>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
-                    <ArrowDownRight className="h-4 w-4" />
+                  <div className="flex h-6 w-6 lg:h-8 lg:w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
+                    <ArrowDownRight className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </div>
                 </div>
-                <p className="mt-3 text-2xl font-semibold tracking-tight text-[var(--expense)] tabular-nums">
+                <p className="mt-1.5 lg:mt-3 text-base sm:text-lg lg:text-2xl font-semibold tracking-tight text-[var(--expense)] tabular-nums truncate">
                   {formatCurrency(summary.totals.expenseTotalCents)}
                 </p>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
-                  <span>Confirmado: {formatCurrency(summary.totals.expenseConfirmedCents)}</span>
-                  <span>Previsto: {formatCurrency(summary.totals.expensePendingCents)}</span>
+                <div className="mt-1 lg:mt-2 flex items-center justify-between text-[10px] lg:text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span className="truncate">
+                    Conf.: {formatCurrencyCompact(summary.totals.expenseConfirmedCents)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    Prev.: {formatCurrencyCompact(summary.totals.expensePendingCents)}
+                  </span>
                 </div>
               </CardContent>
             </Card>
 
             {/* Saldo Confirmado */}
             <Card>
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[var(--text-muted)]">
-                    Saldo Confirmado
+              <CardContent className="p-3 lg:p-5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] lg:text-xs font-medium text-[var(--text-muted)] truncate">
+                    Saldo Conf.
                   </span>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
-                    <Wallet className="h-4 w-4" />
+                  <div className="flex h-6 w-6 lg:h-8 lg:w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                    <Wallet className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </div>
                 </div>
                 <p
                   className={cn(
-                    'mt-3 text-2xl font-semibold tracking-tight tabular-nums',
+                    'mt-1.5 lg:mt-3 text-base sm:text-lg lg:text-2xl font-semibold tracking-tight tabular-nums truncate',
                     summary.totals.balanceConfirmedCents >= 0
                       ? 'text-[var(--text)]'
                       : 'text-[var(--expense)]',
@@ -669,26 +662,26 @@ export function DashboardPage() {
                 >
                   {formatCurrency(summary.totals.balanceConfirmedCents)}
                 </p>
-                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-                  Receitas efetivadas menos despesas efetivadas
+                <p className="mt-1 lg:mt-2 text-[10px] lg:text-[11px] text-[var(--text-muted)] truncate">
+                  Efetivado no mês
                 </p>
               </CardContent>
             </Card>
 
             {/* Saldo Projetado */}
             <Card>
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[var(--text-muted)]">
-                    Saldo Projetado
+              <CardContent className="p-3 lg:p-5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] lg:text-xs font-medium text-[var(--text-muted)] truncate">
+                    Saldo Proj.
                   </span>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
-                    <TrendingUp className="h-4 w-4" />
+                  <div className="flex h-6 w-6 lg:h-8 lg:w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
+                    <TrendingUp className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </div>
                 </div>
                 <p
                   className={cn(
-                    'mt-3 text-2xl font-semibold tracking-tight tabular-nums',
+                    'mt-1.5 lg:mt-3 text-base sm:text-lg lg:text-2xl font-semibold tracking-tight tabular-nums truncate',
                     summary.totals.balanceProjectedCents >= 0
                       ? 'text-[var(--primary)]'
                       : 'text-[var(--expense)]',
@@ -696,8 +689,8 @@ export function DashboardPage() {
                 >
                   {formatCurrency(summary.totals.balanceProjectedCents)}
                 </p>
-                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-                  Inclui lançamentos previstos com valor definido
+                <p className="mt-1 lg:mt-2 text-[10px] lg:text-[11px] text-[var(--text-muted)] truncate">
+                  Inclui previstos
                 </p>
               </CardContent>
             </Card>
@@ -705,8 +698,66 @@ export function DashboardPage() {
         ) : null}
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      {/* Amber Alert Banner for Undefined Pending Transactions (compacto no mobile) */}
+      {summary && summary.totals.undefinedPendingCount > 0 && (
+        <div
+          role="status"
+          className={cn(
+            'flex items-center justify-between gap-2.5 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-3 py-2.5 lg:px-4 lg:py-3.5 transition-opacity duration-200',
+            isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
+          <div className="flex items-center lg:items-start gap-2.5 min-w-0">
+            <AlertTriangle className="h-4 w-4 lg:h-5 lg:w-5 shrink-0 text-[var(--pending)]" />
+            <div className="text-xs leading-snug min-w-0">
+              <p className="font-semibold text-[var(--text)]">
+                {summary.totals.undefinedPendingCount === 1
+                  ? '1 pendente com valor a definir.'
+                  : `${summary.totals.undefinedPendingCount} pendentes com valor a definir.`}
+              </p>
+              <p className="hidden sm:block text-[var(--text-secondary)]">
+                Lançamentos sem valor não entram nos totais projetados até serem confirmados.
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            {firstUndefinedPending ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setConfirmTarget(firstUndefinedPending)}
+              >
+                Confirmar
+              </Button>
+            ) : (
+              <Link to={`/transactions?month=${month}&status=PENDING`}>
+                <Button size="sm" variant="secondary">
+                  Ver
+                </Button>
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Internal Tabs (elimina pilha infinita no celular; oculto em lg+) */}
+      <div className="lg:hidden">
+        <Tabs<MobileDashboardTab>
+          options={MOBILE_DASHBOARD_TABS}
+          value={mobileTab}
+          onChange={setMobileTab}
+          className="w-full grid grid-cols-2"
+        />
+      </div>
+
+      {/* Charts Row — Visível em lg+ sempre; no mobile apenas na aba "Gráficos & Análise" */}
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-4 lg:gap-6 xl:grid-cols-12',
+          mobileTab !== 'charts' && 'hidden lg:grid',
+        )}
+      >
         {/* Fluxo de Caixa (M-3 até M+3) */}
         <Card
           className={cn(
@@ -714,11 +765,11 @@ export function DashboardPage() {
             isCashflowUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
-          <CardHeader className="flex-row items-center justify-between space-y-0">
+          <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
             <div>
               <CardTitle>Fluxo de Caixa</CardTitle>
               <CardDescription>
-                3 meses anteriores, mês selecionado e 3 meses futuros
+                3 meses anteriores, mês atual e 3 meses futuros
               </CardDescription>
             </div>
             <div className="hidden sm:flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
@@ -745,22 +796,22 @@ export function DashboardPage() {
               </span>
             </div>
           </CardHeader>
-          <CardContent className="pt-2">
+          <CardContent className="px-2 pb-4 pt-1 sm:px-5 sm:pb-5">
             {isInitialCashflowLoading ? (
-              <Skeleton className="h-72 w-full" />
+              <Skeleton className="h-64 lg:h-72 w-full" />
             ) : cashflowSeries.length === 0 ? (
               <EmptyState
                 title="Sem dados de fluxo de caixa"
-                description="Registre receitas, despesas ou recorrências para visualizar o fluxo passado e futuro."
-                className="h-72"
+                description="Registre receitas, despesas ou recorrências para visualizar o fluxo."
+                className="h-64 lg:h-72"
               />
             ) : (
-              <div className="h-72 w-full">
+              <div className="h-64 lg:h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={cashflowSeries}
-                    margin={{ top: 28, right: 12, left: 4, bottom: 0 }}
-                    barGap={4}
+                    margin={{ top: 26, right: 8, left: 0, bottom: 0 }}
+                    barGap={3}
                   >
                     <CartesianGrid
                       strokeDasharray="3 3"
@@ -771,7 +822,11 @@ export function DashboardPage() {
                       dataKey="monthLabel"
                       axisLine={false}
                       tickLine={false}
-                      tick={(props: { x?: number | string; y?: number | string; payload?: { value?: string } }) => {
+                      tick={(props: {
+                        x?: number | string;
+                        y?: number | string;
+                        payload?: { value?: string };
+                      }) => {
                         const label = props.payload?.value ?? '';
                         const isSelected = label === selectedMonthLabel;
                         return (
@@ -779,7 +834,7 @@ export function DashboardPage() {
                             x={Number(props.x ?? 0)}
                             y={Number(props.y ?? 0) + 12}
                             textAnchor="middle"
-                            fontSize={11}
+                            fontSize={10}
                             fontWeight={isSelected ? 600 : 400}
                             fill={isSelected ? chartColors.balance : chartColors.axis}
                           >
@@ -789,10 +844,10 @@ export function DashboardPage() {
                       }}
                     />
                     <YAxis
-                      tick={{ fill: chartColors.axis, fontSize: 11 }}
+                      tick={{ fill: chartColors.axis, fontSize: 10 }}
                       axisLine={false}
                       tickLine={false}
-                      width={68}
+                      width={56}
                       tickFormatter={(val: number) => formatCurrencyCompact(val)}
                     />
                     <ReferenceLine
@@ -850,17 +905,17 @@ export function DashboardPage() {
                       name="Receitas"
                       fill={chartColors.income}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={24}
+                      maxBarSize={22}
                       animationDuration={280}
                     >
                       <LabelList
                         dataKey="receitasCents"
                         position="top"
-                        offset={6}
+                        offset={5}
                         formatter={formatChartDataLabel}
                         style={{
                           fill: chartColors.income,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 500,
                         }}
                       />
@@ -870,17 +925,17 @@ export function DashboardPage() {
                       name="Despesas"
                       fill={chartColors.expense}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={24}
+                      maxBarSize={22}
                       animationDuration={280}
                     >
                       <LabelList
                         dataKey="despesasCents"
                         position="top"
-                        offset={6}
+                        offset={5}
                         formatter={formatChartDataLabel}
                         style={{
                           fill: chartColors.expense,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 500,
                         }}
                       />
@@ -891,7 +946,7 @@ export function DashboardPage() {
                       name="Saldo Projetado"
                       stroke={chartColors.balance}
                       strokeWidth={2.25}
-                      dot={{ r: 3.5, fill: chartColors.balance, strokeWidth: 0 }}
+                      dot={{ r: 3, fill: chartColors.balance, strokeWidth: 0 }}
                       activeDot={{ r: 5 }}
                       animationDuration={280}
                     />
@@ -909,29 +964,29 @@ export function DashboardPage() {
             isSummaryUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
-          <CardHeader>
+          <CardHeader className="px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
             <CardTitle>Despesas por Categoria</CardTitle>
             <CardDescription>
               Distribuição das despesas confirmadas e previstas no mês
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-1">
+          <CardContent className="px-4 pb-4 pt-1 lg:px-5 lg:pb-5">
             {isInitialSummaryLoading ? (
-              <Skeleton className="h-72 w-full" />
+              <Skeleton className="h-64 lg:h-72 w-full" />
             ) : !summary || summary.expensesByCategory.length === 0 ? (
               <EmptyState
                 icon={<PieChartIcon className="h-5 w-5" />}
                 title="Sem despesas categorizadas"
                 description={
                   activeFilterCount > 0
-                    ? 'Nenhuma despesa corresponde aos filtros aplicados neste período.'
+                    ? 'Nenhuma despesa corresponde aos filtros aplicados.'
                     : 'Nenhuma despesa com valor definido foi registrada neste período.'
                 }
-                className="h-72"
+                className="h-60 lg:h-72"
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-center">
-                <div className="h-52 sm:col-span-5">
+                <div className="h-44 sm:h-52 sm:col-span-5">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie
@@ -940,8 +995,8 @@ export function DashboardPage() {
                         nameKey="name"
                         cx="50%"
                         cy="50%"
-                        innerRadius={48}
-                        outerRadius={76}
+                        innerRadius={44}
+                        outerRadius={70}
                         paddingAngle={2}
                         stroke="none"
                         animationDuration={280}
@@ -976,30 +1031,37 @@ export function DashboardPage() {
 
                 <div className="sm:col-span-7 space-y-2.5 max-h-64 overflow-y-auto pr-1">
                   {summary.expensesByCategory.map((cat) => (
-                    <div
-                      key={cat.categoryId}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
-                          style={{ backgroundColor: cat.color || '#6366F1' }}
-                        >
-                          <DynamicCategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-[var(--text)]">
+                    <div key={cat.categoryId} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
+                            style={{ backgroundColor: cat.color || '#6366F1' }}
+                          >
+                            <DynamicCategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="truncate font-medium text-[var(--text)]">
                             {cat.name}
-                          </p>
-                          <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                            {cat.percentage.toFixed(1)}% · {cat.count}{' '}
-                            {cat.count === 1 ? 'item' : 'itens'}
-                          </p>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {cat.percentage.toFixed(0)}%
+                          </span>
+                          <span className="font-semibold text-[var(--text)]">
+                            {formatCurrency(cat.totalCents)}
+                          </span>
                         </div>
                       </div>
-                      <span className="font-semibold text-[var(--text)] tabular-nums shrink-0">
-                        {formatCurrency(cat.totalCents)}
-                      </span>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.min(100, cat.percentage)}%`,
+                            backgroundColor: cat.color || '#6366F1',
+                          }}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1009,18 +1071,19 @@ export function DashboardPage() {
         </Card>
       </div>
 
-      {/* Bottom Widgets: Statements + Upcoming Pending */}
+      {/* Bottom Widgets: Statements + Upcoming Pending — Visível em lg+ sempre; no mobile na aba "Pendências & Faturas" */}
       <div
         className={cn(
-          'grid grid-cols-1 gap-6 lg:grid-cols-12 transition-opacity duration-200',
+          'grid grid-cols-1 gap-4 lg:gap-6 lg:grid-cols-12 transition-opacity duration-200',
           isSummaryUpdating ? 'opacity-75' : 'opacity-100',
+          mobileTab !== 'overview' && 'hidden lg:grid',
         )}
       >
-        {/* Faturas com Vencimento no Mês */}
-        <Card className="lg:col-span-5">
-          <CardHeader className="flex-row items-center justify-between space-y-0">
+        {/* Faturas com Vencimento no Mês (order-2 no mobile para priorizar Pendências no topo) */}
+        <Card className="order-2 lg:order-1 lg:col-span-5">
+          <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
             <div>
-              <CardTitle>Faturas com Vencimento no Mês</CardTitle>
+              <CardTitle>Faturas do Mês</CardTitle>
               <CardDescription>Resumo dos cartões de crédito</CardDescription>
             </div>
             <Link
@@ -1030,7 +1093,7 @@ export function DashboardPage() {
               Ver cartões
             </Link>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-2.5 px-4 pb-4 lg:px-5 lg:pb-5">
             {isInitialSummaryLoading ? (
               Array.from({ length: 2 }).map((_, i) => (
                 <Skeleton key={i} className="h-16 w-full" />
@@ -1045,9 +1108,9 @@ export function DashboardPage() {
               summary.statements.map((st) => (
                 <div
                   key={st.statementId}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 transition-all duration-150 hover:bg-[var(--surface-elevated)]/60"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 lg:p-3.5 transition-all duration-150 hover:bg-[var(--surface-elevated)]/60"
                 >
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium text-[var(--text)]">
                         {st.cardName}
@@ -1057,12 +1120,12 @@ export function DashboardPage() {
                       </Badge>
                     </div>
                     <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                      Vence em {formatIsoDate(st.dueOn)} · {st.itemsCount}{' '}
-                      {st.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
+                      Vence {formatIsoDate(st.dueOn)} · {st.itemsCount}{' '}
+                      {st.itemsCount === 1 ? 'item' : 'itens'}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="text-sm font-semibold text-[var(--text)] tabular-nums">
                       {formatCurrency(st.totalAmountCents)}
                     </span>
@@ -1070,7 +1133,7 @@ export function DashboardPage() {
                       to={`/cards?cardId=${st.creditCardId}&statementId=${st.statementId}`}
                       aria-label={`Abrir fatura de ${st.cardName}`}
                     >
-                      <Button size="icon" variant="outline" className="h-8 w-8">
+                      <Button size="icon" variant="outline" className="h-9 w-9 lg:h-8 lg:w-8">
                         <ExternalLink className="h-3.5 w-3.5" />
                       </Button>
                     </Link>
@@ -1081,13 +1144,13 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Próximas Pendências */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="flex-row items-center justify-between space-y-0">
+        {/* Próximas Pendências (order-1 no mobile para aparecer primeiro!) */}
+        <Card className="order-1 lg:order-2 lg:col-span-7">
+          <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
             <div>
               <CardTitle>Próximas Pendências</CardTitle>
               <CardDescription>
-                Lançamentos previstos do mês aguardando confirmação
+                Lançamentos previstos aguardando confirmação
               </CardDescription>
             </div>
             <Link
@@ -1097,7 +1160,7 @@ export function DashboardPage() {
               Ver todas
             </Link>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-4 pb-4 lg:px-5 lg:pb-5">
             {isInitialSummaryLoading ? (
               <div className="space-y-3">
                 {Array.from({ length: 3 }).map((_, i) => (
@@ -1115,11 +1178,11 @@ export function DashboardPage() {
                 {summary.upcomingPending.map((item) => (
                   <div
                     key={item.id}
-                    className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex items-center justify-between gap-2.5 py-2.5 first:pt-0 last:pb-0 lg:py-3"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 lg:gap-3 min-w-0">
                       <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full lg:rounded-lg text-white"
                         style={{ backgroundColor: item.category.color || '#6366F1' }}
                       >
                         <DynamicCategoryIcon
@@ -1131,26 +1194,29 @@ export function DashboardPage() {
                         <p className="truncate text-sm font-medium text-[var(--text)]">
                           {item.description}
                         </p>
-                        <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                          {formatIsoDate(item.settlementOn)} · {item.category.name} ·{' '}
-                          {PAYMENT_METHOD_LABELS[item.paymentMethod]}
+                        <p className="truncate text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {formatIsoDate(item.settlementOn)} · {item.category.name}
+                          <span className="hidden sm:inline">
+                            {' '}
+                            · {PAYMENT_METHOD_LABELS[item.paymentMethod]}
+                          </span>
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-12 sm:pl-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       {item.amountCents === null ? (
                         <Badge variant="pending">A definir</Badge>
                       ) : (
                         <span
                           className={cn(
-                            'text-sm font-semibold tabular-nums',
+                            'text-xs sm:text-sm font-semibold tabular-nums whitespace-nowrap',
                             item.type === 'INCOME'
                               ? 'text-[var(--income)]'
                               : 'text-[var(--expense)]',
                           )}
                         >
-                          {item.type === 'INCOME' ? '+' : '-'}{' '}
+                          {item.type === 'INCOME' ? '+' : '-'}
                           {formatCurrency(item.amountCents)}
                         </span>
                       )}
@@ -1159,9 +1225,11 @@ export function DashboardPage() {
                         size="sm"
                         variant="outline"
                         onClick={() => setConfirmTarget(item)}
+                        className="h-9 px-2.5 lg:h-8 lg:px-3"
+                        aria-label={`Confirmar ${item.description}`}
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
-                        Confirmar
+                        <CheckCircle2 className="h-4 w-4 lg:h-3.5 lg:w-3.5 text-[var(--income)]" />
+                        <span className="hidden sm:inline">Confirmar</span>
                       </Button>
                     </div>
                   </div>

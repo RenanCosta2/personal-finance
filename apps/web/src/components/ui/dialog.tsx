@@ -34,10 +34,10 @@ interface DialogProps {
 }
 
 const sizeMap = {
-  sm: 'max-w-md',
-  md: 'max-w-lg',
-  lg: 'max-w-2xl',
-  xl: 'max-w-3xl',
+  sm: 'sm:max-w-md',
+  md: 'sm:max-w-lg',
+  lg: 'sm:max-w-2xl',
+  xl: 'sm:max-w-3xl',
 };
 
 export function Dialog({
@@ -74,7 +74,7 @@ export function Dialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dialog-title"
@@ -86,14 +86,19 @@ export function Dialog({
         aria-hidden="true"
       />
 
-      {/* Panel */}
+      {/* Panel — Bottom Sheet em mobile (<640px) e Modal centralizado em sm+ */}
       <div
         className={cn(
-          'dialog-enter relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-md)]',
+          'dialog-panel-enter relative z-10 flex max-h-[92dvh] sm:max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border-t sm:border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-md)]',
           sizeMap[size],
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-6 py-4">
+        {/* Drag handle visual em mobile */}
+        <div className="flex justify-center pt-2.5 pb-0.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h2
               id="dialog-title"
@@ -109,16 +114,23 @@ export function Dialog({
             type="button"
             onClick={() => onCloseRef.current()}
             aria-label="Fechar janela"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="overflow-y-auto px-6 py-5">{children}</div>
+        <div
+          className={cn(
+            'overflow-y-auto px-4 py-4 sm:px-6 sm:py-5',
+            !footer && 'pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5',
+          )}
+        >
+          {children}
+        </div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-2.5 border-t border-[var(--border)] bg-[var(--surface-elevated)]/40 px-6 py-3.5">
+          <div className="flex items-center justify-end gap-2.5 border-t border-[var(--border)] bg-[var(--surface-elevated)]/40 px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
             {footer}
           </div>
         )}

@@ -186,6 +186,17 @@
   }
 }
 
+@keyframes sheet-enter {
+  from {
+    opacity: 0.4;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes progress-indeterminate {
   0% {
     transform: translateX(-100%);
@@ -207,14 +218,40 @@
   animation: dialog-enter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.sheet-enter {
+  animation: sheet-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dialog-panel-enter {
+  animation: sheet-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (min-width: 640px) {
+  .dialog-panel-enter {
+    animation: dialog-enter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
 .progress-indeterminate {
   animation: progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+/* Carrosséis horizontais limpos sem barra de rolagem visível */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .page-enter,
   .dialog-backdrop-enter,
   .dialog-enter,
+  .sheet-enter,
+  .dialog-panel-enter,
   .progress-indeterminate {
     animation: none !important;
   }

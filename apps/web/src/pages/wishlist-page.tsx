@@ -278,17 +278,17 @@ export function WishlistPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       {/* Indicador discreto de atualização */}
-      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-3 lg:-mb-4">
         {isUpdating && (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
         )}
       </div>
 
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="hidden lg:block">
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
               Lista de Desejos
@@ -305,11 +305,24 @@ export function WishlistPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <MonthSelector month={month} onChange={setMonth} />
-          <Button onClick={openCreateModal}>
+        <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end lg:gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <MonthSelector month={month} onChange={setMonth} />
+            {isUpdating && (
+              <Loader2
+                className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)] lg:hidden"
+                aria-label="Atualizando viabilidade"
+              />
+            )}
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0 lg:h-9 lg:px-3.5 lg:text-sm"
+            onClick={openCreateModal}
+          >
             <Plus className="h-4 w-4" />
-            Novo Desejo
+            <span className="sm:hidden">Novo</span>
+            <span className="hidden sm:inline">Novo Desejo</span>
           </Button>
         </div>
       </div>
@@ -320,51 +333,64 @@ export function WishlistPage() {
       ) : context ? (
         <div
           className={cn(
-            'space-y-3 transition-opacity duration-200',
+            'space-y-2.5 lg:space-y-3 transition-opacity duration-200',
             isUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
           <Card className="border-[var(--primary)]/25">
-            <CardContent className="p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary)]">
-                  <Sparkles className="h-5 w-5" />
+            <CardContent className="p-3.5 lg:p-4 flex flex-col gap-3 lg:gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary)]">
+                    <Sparkles className="h-4 w-4 lg:h-5 lg:w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] lg:text-xs font-medium text-[var(--text-muted)]">
+                      Saldo Livre ({formatYearMonth(context.month)})
+                    </p>
+                    <p
+                      className={cn(
+                        'text-xl sm:text-2xl font-bold tracking-tight tabular-nums',
+                        context.availableForWishlistCents >= 0
+                          ? 'text-[var(--income)]'
+                          : 'text-[var(--expense)]',
+                      )}
+                    >
+                      {formatCurrency(context.availableForWishlistCents)}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-[var(--text-muted)]">
-                    Saldo Livre Projetado em {formatYearMonth(context.month)}
-                  </p>
-                  <p
-                    className={cn(
-                      'text-2xl font-bold tracking-tight tabular-nums',
-                      context.availableForWishlistCents >= 0
-                        ? 'text-[var(--income)]'
-                        : 'text-[var(--expense)]',
-                    )}
-                  >
-                    {formatCurrency(context.availableForWishlistCents)}
-                  </p>
-                </div>
+
+                <Link to="/goals" className="lg:hidden shrink-0">
+                  <Button size="sm" variant="outline" className="h-8 px-2.5 text-xs">
+                    <Target className="h-3.5 w-3.5 text-[var(--primary)]" />
+                    Metas
+                  </Button>
+                </Link>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-3 lg:border-t-0 lg:pt-0 text-xs">
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 tabular-nums">
-                  <span className="text-[var(--text-muted)]">Meta economia: </span>
+              <div className="grid grid-cols-2 gap-2 border-t border-[var(--border)] pt-2.5 lg:flex lg:flex-wrap lg:items-center lg:gap-3 lg:border-t-0 lg:pt-0 text-[11px] lg:text-xs">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 lg:px-3 tabular-nums">
+                  <span className="block lg:inline text-[10px] lg:text-xs text-[var(--text-muted)]">
+                    Meta economia:{' '}
+                  </span>
                   <strong className="text-[var(--text)]">
                     {context.monthlySavingsTargetCents !== null
                       ? formatCurrency(context.monthlySavingsTargetCents)
                       : 'Não definida'}
                   </strong>
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 tabular-nums">
-                  <span className="text-[var(--text-muted)]">Teto de gastos: </span>
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 lg:px-3 tabular-nums">
+                  <span className="block lg:inline text-[10px] lg:text-xs text-[var(--text-muted)]">
+                    Teto de gastos:{' '}
+                  </span>
                   <strong className="text-[var(--text)]">
                     {context.monthlySpendingCapCents !== null
                       ? formatCurrency(context.monthlySpendingCapCents)
                       : 'Não definido'}
                   </strong>
                 </div>
-                <Link to="/goals">
+                <Link to="/goals" className="hidden lg:inline-flex">
                   <Button size="sm" variant="outline">
                     <Target className="h-3.5 w-3.5 text-[var(--primary)]" />
                     Ajustar metas
@@ -377,9 +403,9 @@ export function WishlistPage() {
           {context.undefinedPendingCount > 0 && (
             <div
               role="status"
-              className="flex items-start gap-2.5 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-4 py-3 text-xs text-[var(--text-secondary)]"
+              className="flex items-start gap-2 rounded-xl border border-[var(--pending)]/35 bg-[var(--pending-soft)] px-3 py-2.5 sm:px-4 sm:py-3 text-[11px] sm:text-xs text-[var(--text-secondary)]"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pending)]" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-[var(--pending)]" />
               <span>
                 <strong className="text-[var(--text)]">Atenção:</strong>{' '}
                 {context.undefinedPendingCount === 1
@@ -393,20 +419,22 @@ export function WishlistPage() {
       ) : null}
 
       {/* Filtros de Status e Prioridade */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs<StatusFilter>
-          options={STATUS_TABS}
-          value={statusFilter}
-          onChange={setStatusFilter}
-        />
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="overflow-x-auto no-scrollbar max-w-full">
+          <Tabs<StatusFilter>
+            options={STATUS_TABS}
+            value={statusFilter}
+            onChange={setStatusFilter}
+          />
+        </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between sm:justify-end gap-2">
           <span className="text-xs text-[var(--text-muted)]">Prioridade:</span>
           <Select
             aria-label="Filtrar por prioridade"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value as PriorityFilter)}
-            className="w-36"
+            className="h-8 sm:h-9 w-36 text-xs sm:text-sm"
           >
             <option value="ALL">Todas</option>
             <option value="HIGH">Alta</option>
@@ -446,7 +474,7 @@ export function WishlistPage() {
       ) : (
         <div
           className={cn(
-            'grid grid-cols-1 gap-4 md:grid-cols-2 transition-opacity duration-200',
+            'grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 transition-opacity duration-200',
             isUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
@@ -463,12 +491,12 @@ export function WishlistPage() {
                   !isWanting && 'opacity-75',
                 )}
               >
-                <CardContent className="p-5 space-y-4 flex-1 flex flex-col justify-between">
-                  <div className="space-y-3">
+                <CardContent className="p-3.5 sm:p-5 space-y-3 sm:space-y-4 flex-1 flex flex-col justify-between">
+                  <div className="space-y-2.5 sm:space-y-3">
                     {/* Top: Name + Traffic Light */}
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start justify-between gap-2 sm:gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           <h2
                             className={cn(
                               'text-sm font-semibold text-[var(--text)]',
@@ -478,7 +506,7 @@ export function WishlistPage() {
                             {item.name}
                           </h2>
                           <Badge variant={getPriorityBadgeVariant(item.priority)}>
-                            Prioridade {WISHLIST_PRIORITY_LABELS[item.priority]}
+                            {WISHLIST_PRIORITY_LABELS[item.priority]}
                           </Badge>
                           {item.status !== 'WANTING' && (
                             <Badge
@@ -499,25 +527,25 @@ export function WishlistPage() {
                       {/* Semáforo Pill */}
                       <span
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+                          'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-semibold',
                           tl.pill,
                         )}
                       >
-                        <span className={cn('h-2 w-2 rounded-full', tl.dot)} />
+                        <span className={cn('h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full', tl.dot)} />
                         {WISHLIST_TRAFFIC_LIGHT_LABELS[item.viability.trafficLight]}
                       </span>
                     </div>
 
                     {/* Price & Installments */}
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="text-2xl font-bold tracking-tight text-[var(--text)] tabular-nums">
+                      <p className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text)] tabular-nums">
                         {formatCurrency(item.priceCents)}
                       </p>
                       {item.plannedInstallments > 1 && (
-                        <span className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-                          Parcelado em {item.plannedInstallments}x · Impacto no mês:{' '}
+                        <span className="rounded-lg bg-[var(--surface-elevated)] px-2 py-0.5 sm:px-2.5 sm:py-1 text-[11px] sm:text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                          {item.plannedInstallments}x ·{' '}
                           <strong className="text-[var(--text)]">
-                            {formatCurrency(item.viability.monthlyImpactCents)}
+                            {formatCurrency(item.viability.monthlyImpactCents)}/mês
                           </strong>
                         </span>
                       )}

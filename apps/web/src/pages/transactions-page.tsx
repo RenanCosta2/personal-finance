@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Ban,
+  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -16,11 +17,13 @@ import {
   RotateCcw,
   Scale,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DateModeToggle } from '@/components/shared/date-mode-toggle';
+import { MonthSelector } from '@/components/shared/month-selector';
 import {
   PeriodFilter,
   type PeriodFilterValue,
@@ -64,7 +67,10 @@ import {
 import { getFriendlyErrorMessage } from '@/lib/api';
 import {
   formatCurrency,
+  formatCurrencyCompact,
   formatIsoDate,
+  formatIsoDateShort,
+  formatYearMonthShort,
   getCurrentYearMonth,
   getEndOfYearMonth,
   PAYMENT_METHOD_LABELS,
@@ -141,6 +147,10 @@ export function TransactionsPage() {
   const [creditCardIds, setCreditCardIds] = useState<string[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [page, setPage] = useState(1);
+
+  // Mobile Bottom Sheets
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileDetailTx, setMobileDetailTx] = useState<TransactionDto | null>(null);
 
   // Modals state
   const [txModalOpen, setTxModalOpen] = useState(false);
@@ -356,6 +366,27 @@ export function TransactionsPage() {
 
   const hasNonDefaultPeriod = period.mode !== 'single';
   const hasActiveFilters = activeChips.length > 0 || hasNonDefaultPeriod;
+  const mobileFilterBadgeCount =
+    types.length +
+    statuses.length +
+    categoryIds.length +
+    accountIds.length +
+    creditCardIds.length +
+    paymentMethods.length +
+    (hasNonDefaultPeriod ? 1 : 0) +
+    (dateMode === 'occurred' ? 1 : 0);
+
+  const mobilePeriodSummary = useMemo(() => {
+    if (period.mode === 'multiple') {
+      if (period.months.length === 0) return 'Todos os meses';
+      if (period.months.length === 1) return formatYearMonthShort(period.months[0] ?? '');
+      return `${period.months.length} meses`;
+    }
+    if (period.mode === 'range') {
+      return `${formatIsoDateShort(period.from)} – ${formatIsoDateShort(period.to)}`;
+    }
+    return '';
+  }, [period]);
 
   const resetFilters = () => {
     const current = getCurrentYearMonth();
@@ -366,6 +397,7 @@ export function TransactionsPage() {
       from: `${current}-01`,
       to: getEndOfYearMonth(current),
     });
+    setDateMode('settlement');
     setSearchInput('');
     setDebouncedSearch('');
     setTypes([]);
@@ -411,16 +443,16 @@ export function TransactionsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
       {/* Indicador discreto de atualização */}
-      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-3 md:-mb-4">
         {isUpdating && (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
         )}
       </div>
 
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Desktop Header (100% preservado em md+) */}
+      <div className="hidden md:flex flex-row items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
@@ -463,8 +495,104 @@ export function TransactionsPage() {
         </div>
       </div>
 
-      {/* Period & Advanced Multi-Filters Card */}
-      <Card>
+      {/* Mobile Compact Filter Bar (md:hidden) */}
+      <div className="space-y-2.5 md:hidden">
+        <div className="flex items-center gap-2">
+          {period.mode === 'single' ? (
+            <MonthSelector
+              month={period.month}
+              onChange={(nextMonth) => {
+                setPeriod((prev) => ({ ...prev, month: nextMonth }));
+                setPage(1);
+              }}
+              className="flex-1 justify-between"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(true)}
+              className="flex h-9 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--primary)]/50 bg-[var(--primary-soft)]/40 px-3 text-xs font-medium text-[var(--text)] tabular-nums cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Calendar className="h-3.5 w-3.5 text-[var(--primary)]" />
+                {mobilePeriodSummary}
+              </span>
+              <span className="text-[11px] text-[var(--primary)]">Alterar</span>
+            </button>
+          )}
+
+          <Button
+            variant={mobileFilterBadgeCount > 0 ? 'secondary' : 'outline'}
+            onClick={() => setMobileFiltersOpen(true)}
+            className={cn(
+              'h-9 shrink-0',
+              mobileFilterBadgeCount > 0 &&
+                'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50',
+            )}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filtros</span>
+            {mobileFilterBadgeCount > 0 && (
+              <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-semibold text-[var(--primary-foreground)] tabular-nums">
+                {mobileFilterBadgeCount}
+              </span>
+            )}
+          </Button>
+        </div>
+
+        {/* Busca compacta */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+          <Input
+            placeholder="Buscar no extrato..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="h-10 pl-8 pr-8"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => setSearchInput('')}
+              aria-label="Limpar busca"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--text-muted)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Chips removíveis horizontais no mobile */}
+        {activeChips.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {activeChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`Remover filtro ${chip.label}`}
+                  className="rounded-full p-0.5 text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="shrink-0 px-2 py-1 text-[11px] font-medium text-[var(--primary)] cursor-pointer"
+            >
+              Limpar tudo
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Period & Advanced Multi-Filters Card (hidden md:block) */}
+      <Card className="hidden md:block">
         <CardContent className="p-4 space-y-3.5">
           {/* Top Row: PeriodFilter + DateModeToggle */}
           <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
@@ -599,129 +727,185 @@ export function TransactionsPage() {
         </CardContent>
       </Card>
 
-      {/* Totalizador Consolidado (summary da API sobre todo o conjunto filtrado) */}
+      {/* Totalizador Consolidado — Faixa 3 colunas compacta no mobile; 4 cards no desktop */}
       {isInitialLoading ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Card key={i} className="p-4 space-y-2.5">
-              <Skeleton className="h-3.5 w-24" />
-              <Skeleton className="h-6 w-32" />
-              <Skeleton className="h-3 w-40" />
-            </Card>
-          ))}
-        </div>
+        <>
+          <Skeleton className="h-20 w-full rounded-xl md:hidden" />
+          <div className="hidden md:grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Card key={i} className="p-4 space-y-2.5">
+                <Skeleton className="h-3.5 w-24" />
+                <Skeleton className="h-6 w-32" />
+                <Skeleton className="h-3 w-40" />
+              </Card>
+            ))}
+          </div>
+        </>
       ) : summary ? (
-        <div
-          className={cn(
-            'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 transition-opacity duration-200',
-            isUpdating ? 'opacity-75' : 'opacity-100',
-          )}
-        >
-          {/* Receitas */}
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-muted)]">
-                  Receitas
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </span>
+        <>
+          {/* Mobile Compact 3-Column Strip (~74px) */}
+          <Card
+            className={cn(
+              'md:hidden overflow-hidden transition-opacity duration-200',
+              isUpdating ? 'opacity-75' : 'opacity-100',
+            )}
+          >
+            <div className="grid grid-cols-3 divide-x divide-[var(--border)]">
+              <div className="px-2.5 py-2.5 text-center">
+                <p className="text-[10px] font-medium text-[var(--text-muted)]">Receitas</p>
+                <p className="mt-0.5 text-xs font-semibold text-[var(--income)] tabular-nums truncate">
+                  {formatCurrencyCompact(summary.incomeTotalCents)}
+                </p>
               </div>
-              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--income)] tabular-nums">
-                {formatCurrency(summary.incomeTotalCents)}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
-                Conf.: {formatCurrency(summary.incomeConfirmedCents)} · Prev.:{' '}
-                {formatCurrency(summary.incomePendingCents)}
-              </p>
-            </CardContent>
-          </Card>
-
-          {/* Despesas */}
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-muted)]">
-                  Despesas
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                </span>
+              <div className="px-2.5 py-2.5 text-center">
+                <p className="text-[10px] font-medium text-[var(--text-muted)]">Despesas</p>
+                <p className="mt-0.5 text-xs font-semibold text-[var(--expense)] tabular-nums truncate">
+                  {formatCurrencyCompact(summary.expenseTotalCents)}
+                </p>
               </div>
-              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--expense)] tabular-nums">
-                {formatCurrency(summary.expenseTotalCents)}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
-                Conf.: {formatCurrency(summary.expenseConfirmedCents)} · Prev.:{' '}
-                {formatCurrency(summary.expensePendingCents)}
-              </p>
-            </CardContent>
-          </Card>
-
-          {/* Saldo do Filtro */}
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-muted)]">
-                  Saldo do Filtro
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
-                  <Scale className="h-3.5 w-3.5" />
-                </span>
+              <div className="px-2.5 py-2.5 text-center">
+                <p className="text-[10px] font-medium text-[var(--text-muted)]">Saldo</p>
+                <p
+                  className={cn(
+                    'mt-0.5 text-xs font-semibold tabular-nums truncate',
+                    summary.netTotalCents >= 0
+                      ? 'text-[var(--income)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {summary.netTotalCents > 0 ? '+' : ''}
+                  {formatCurrencyCompact(summary.netTotalCents)}
+                </p>
               </div>
-              <p
-                className={cn(
-                  'mt-2 text-lg font-semibold tracking-tight tabular-nums',
-                  summary.netTotalCents >= 0
-                    ? 'text-[var(--income)]'
-                    : 'text-[var(--expense)]',
-                )}
-              >
-                {summary.netTotalCents > 0 ? '+' : ''}
-                {formatCurrency(summary.netTotalCents)}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Receitas menos despesas do conjunto filtrado
-              </p>
-            </CardContent>
-          </Card>
-
-          {/* Lançamentos */}
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-muted)]">
-                  Lançamentos
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
-                  <Hash className="h-3.5 w-3.5" />
-                </span>
-              </div>
-              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--text)] tabular-nums">
-                {summary.totalCount}
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-elevated)]/40 px-3 py-1.5 text-[10px] text-[var(--text-muted)] tabular-nums">
+              <span>
+                {summary.totalCount}{' '}
+                {summary.totalCount === 1 ? 'lançamento' : 'lançamentos'} ·{' '}
+                {dateMode === 'settlement' ? 'Caixa' : 'Competência'}
+              </span>
+              <div className="flex items-center gap-1.5">
                 {summary.undefinedAmountCount > 0 && (
-                  <Badge variant="pending" className="tabular-nums">
+                  <span className="font-medium text-[var(--pending)]">
                     {summary.undefinedAmountCount} a definir
-                  </Badge>
-                )}
-                {summary.cancelledCount > 0 && (
-                  <Badge variant="muted" className="tabular-nums">
-                    {summary.cancelledCount}{' '}
-                    {summary.cancelledCount === 1 ? 'cancelado' : 'cancelados'}
-                  </Badge>
-                )}
-                {summary.undefinedAmountCount === 0 && summary.cancelledCount === 0 && (
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    Total encontrado no filtro
                   </span>
                 )}
+                {summary.cancelledCount > 0 && (
+                  <span>{summary.cancelledCount} canc.</span>
+                )}
               </div>
-            </CardContent>
+            </div>
           </Card>
-        </div>
+
+          {/* Desktop 4 Summary Cards (hidden md:grid) */}
+          <div
+            className={cn(
+              'hidden md:grid grid-cols-2 gap-3 xl:grid-cols-4 transition-opacity duration-200',
+              isUpdating ? 'opacity-75' : 'opacity-100',
+            )}
+          >
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Receitas
+                  </span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--income)] tabular-nums">
+                  {formatCurrency(summary.incomeTotalCents)}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  Conf.: {formatCurrency(summary.incomeConfirmedCents)} · Prev.:{' '}
+                  {formatCurrency(summary.incomePendingCents)}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Despesas
+                  </span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
+                    <ArrowDownRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--expense)] tabular-nums">
+                  {formatCurrency(summary.expenseTotalCents)}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  Conf.: {formatCurrency(summary.expenseConfirmedCents)} · Prev.:{' '}
+                  {formatCurrency(summary.expensePendingCents)}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Saldo do Filtro
+                  </span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
+                    <Scale className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <p
+                  className={cn(
+                    'mt-2 text-lg font-semibold tracking-tight tabular-nums',
+                    summary.netTotalCents >= 0
+                      ? 'text-[var(--income)]'
+                      : 'text-[var(--expense)]',
+                  )}
+                >
+                  {summary.netTotalCents > 0 ? '+' : ''}
+                  {formatCurrency(summary.netTotalCents)}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Receitas menos despesas do conjunto filtrado
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Lançamentos
+                  </span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                    <Hash className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--text)] tabular-nums">
+                  {summary.totalCount}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {summary.undefinedAmountCount > 0 && (
+                    <Badge variant="pending" className="tabular-nums">
+                      {summary.undefinedAmountCount} a definir
+                    </Badge>
+                  )}
+                  {summary.cancelledCount > 0 && (
+                    <Badge variant="muted" className="tabular-nums">
+                      {summary.cancelledCount}{' '}
+                      {summary.cancelledCount === 1 ? 'cancelado' : 'cancelados'}
+                    </Badge>
+                  )}
+                  {summary.undefinedAmountCount === 0 && summary.cancelledCount === 0 && (
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      Total encontrado no filtro
+                    </span>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </>
       ) : null}
 
       {/* Listing */}
@@ -767,7 +951,7 @@ export function TransactionsPage() {
             isUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
-          {/* Desktop Table */}
+          {/* Desktop Table (100% preservada em md+) */}
           <Card className="hidden md:block overflow-hidden">
             <Table>
               <TableHeader>
@@ -946,7 +1130,7 @@ export function TransactionsPage() {
                 })}
               </TableBody>
 
-              {/* Rodapé Consolidado da Tabela (Conjunto Filtrado Completo) */}
+              {/* Rodapé Consolidado da Tabela */}
               {summary && (
                 <tfoot className="border-t border-[var(--border)] bg-[var(--surface-elevated)]/50">
                   <tr>
@@ -987,118 +1171,108 @@ export function TransactionsPage() {
             </Table>
           </Card>
 
-          {/* Mobile Cards */}
-          <div className="space-y-3 md:hidden">
-            {items.map((tx) => (
-              <Card
-                key={tx.id}
-                className={cn('p-4 space-y-3', tx.status === 'CANCELLED' && 'opacity-65')}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
-                      style={{ backgroundColor: tx.category.color || '#6366F1' }}
-                    >
-                      <DynamicCategoryIcon
-                        name={tx.category.icon}
-                        className="h-4 w-4"
-                      />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate text-sm font-medium text-[var(--text)]">
-                          {tx.description}
-                        </p>
-                        {tx.installmentNumber && tx.totalInstallments && (
-                          <Badge variant="default" className="tabular-nums">
-                            {tx.installmentNumber}/{tx.totalInstallments}
-                          </Badge>
+          {/* Mobile Bank-Statement List (estilo Nubank/Inter — divisores finos, toque abre Bottom Sheet) */}
+          <Card className="md:hidden overflow-hidden divide-y divide-[var(--border)]">
+            {items.map((tx) => {
+              const displayDate =
+                dateMode === 'settlement' ? tx.settlementOn : tx.occurredOn;
+
+              return (
+                <button
+                  key={tx.id}
+                  type="button"
+                  onClick={() => setMobileDetailTx(tx)}
+                  className={cn(
+                    'flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors active:bg-[var(--surface-elevated)] cursor-pointer',
+                    tx.status === 'CANCELLED' && 'opacity-55',
+                  )}
+                >
+                  {/* Avatar circular com ícone + cor */}
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
+                    style={{ backgroundColor: tx.category.color || '#6366F1' }}
+                  >
+                    <DynamicCategoryIcon
+                      name={tx.category.icon}
+                      className="h-4 w-4"
+                    />
+                  </span>
+
+                  {/* Centro: Descrição + sublinha compacta */}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p
+                        className={cn(
+                          'truncate text-sm font-medium text-[var(--text)]',
+                          tx.status === 'CANCELLED' && 'line-through',
                         )}
-                      </div>
-                      <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                        {formatIsoDate(
-                          dateMode === 'settlement' ? tx.settlementOn : tx.occurredOn,
-                        )}{' '}
-                        · {tx.category.name} · {PAYMENT_METHOD_LABELS[tx.paymentMethod]}
+                      >
+                        {tx.description}
                       </p>
+                      {tx.installmentNumber && tx.totalInstallments && (
+                        <span className="shrink-0 rounded bg-[var(--primary-soft)] px-1.5 py-0.2 text-[10px] font-semibold text-[var(--primary)] tabular-nums">
+                          {tx.installmentNumber}/{tx.totalInstallments}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span>{formatIsoDateShort(displayDate)}</span>
+                      <span>·</span>
+                      <span className="truncate">
+                        {PAYMENT_METHOD_LABELS[tx.paymentMethod]}
+                      </span>
+                      {tx.status === 'PENDING' && (
+                        <>
+                          <span>·</span>
+                          <span className="font-medium text-[var(--pending)]">
+                            Pendente
+                          </span>
+                        </>
+                      )}
+                      {tx.status === 'CANCELLED' && (
+                        <>
+                          <span>·</span>
+                          <span>Cancelada</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
+                  {/* Direita: Valor colorido + seta discreta */}
+                  <div className="flex items-center gap-1 shrink-0">
                     {tx.amountCents === null ? (
                       <Badge variant="pending">A definir</Badge>
                     ) : (
-                      <p
+                      <span
                         className={cn(
-                          'text-sm font-semibold tabular-nums',
-                          tx.type === 'INCOME'
-                            ? 'text-[var(--income)]'
-                            : 'text-[var(--expense)]',
+                          'text-sm font-semibold tabular-nums whitespace-nowrap',
+                          tx.status === 'CANCELLED'
+                            ? 'text-[var(--text-muted)] line-through'
+                            : tx.type === 'INCOME'
+                              ? 'text-[var(--income)]'
+                              : 'text-[var(--expense)]',
                         )}
                       >
-                        {tx.type === 'INCOME' ? '+' : '-'}{' '}
+                        {tx.type === 'INCOME' ? '+' : '-'}
                         {formatCurrency(tx.amountCents)}
-                      </p>
+                      </span>
                     )}
-                    <div className="mt-1">
-                      <Badge variant={getStatusBadgeVariant(tx.status)}>
-                        {TRANSACTION_STATUS_LABELS[tx.status]}
-                      </Badge>
-                    </div>
+                    <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]/60" />
                   </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-1.5 border-t border-[var(--border)] pt-2.5">
-                  {tx.status === 'PENDING' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setConfirmTarget(tx)}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
-                      Confirmar
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setEditingTx(tx);
-                      setTxModalOpen(true);
-                    }}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Editar
-                  </Button>
-                  {tx.status !== 'CANCELLED' && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setCancelTarget(tx)}
-                    >
-                      <Ban className="h-3.5 w-3.5 text-[var(--pending)]" />
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDeleteTarget(tx)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--expense)]" />
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
+                </button>
+              );
+            })}
+          </Card>
 
           {/* Pagination */}
           {meta && meta.totalPages > 1 && (
-            <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs">
+            <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs">
               <span className="text-[var(--text-muted)] tabular-nums">
-                Página <strong className="text-[var(--text)]">{meta.page}</strong> de{' '}
-                <strong className="text-[var(--text)]">{meta.totalPages}</strong> ·{' '}
-                {meta.total} {meta.total === 1 ? 'registro' : 'registros'}
+                Pág. <strong className="text-[var(--text)]">{meta.page}</strong>/
+                <strong className="text-[var(--text)]">{meta.totalPages}</strong>{' '}
+                <span className="hidden sm:inline">
+                  · {meta.total} {meta.total === 1 ? 'registro' : 'registros'}
+                </span>
               </span>
 
               <div className="flex items-center gap-2">
@@ -1125,6 +1299,285 @@ export function TransactionsPage() {
           )}
         </div>
       )}
+
+      {/* Mobile Bottom Sheet de Filtros */}
+      <Dialog
+        open={mobileFiltersOpen}
+        onClose={() => setMobileFiltersOpen(false)}
+        title="Filtros do Extrato"
+        description="Combine período, regime e filtros múltiplos"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                resetFilters();
+                setMobileFiltersOpen(false);
+              }}
+            >
+              Limpar
+            </Button>
+            <Button onClick={() => setMobileFiltersOpen(false)}>Aplicar</Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              Período
+            </span>
+            <PeriodFilter
+              value={period}
+              onChange={(next) => {
+                setPeriod(next);
+                setPage(1);
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              Regime de visualização
+            </span>
+            <DateModeToggle
+              value={dateMode}
+              onChange={(mode) => {
+                setDateMode(mode);
+                setPage(1);
+              }}
+              className="w-full grid grid-cols-2"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              Refinar lançamentos
+            </span>
+            <div className="grid grid-cols-2 gap-2.5">
+              <MultiSelect
+                label="Tipos"
+                options={TYPE_OPTIONS}
+                selected={types}
+                onChange={(next) => {
+                  setTypes(next as TransactionType[]);
+                  setPage(1);
+                }}
+              />
+              <MultiSelect
+                label="Status"
+                options={STATUS_OPTIONS}
+                selected={statuses}
+                onChange={(next) => {
+                  setStatuses(next as TransactionStatus[]);
+                  setPage(1);
+                }}
+                align="right"
+              />
+              <MultiSelect
+                label="Categorias"
+                options={categoryOptions}
+                selected={categoryIds}
+                onChange={(next) => {
+                  setCategoryIds(next);
+                  setPage(1);
+                }}
+                searchable
+                searchPlaceholder="Buscar categoria..."
+              />
+              <MultiSelect
+                label="Contas"
+                options={accountOptions}
+                selected={accountIds}
+                onChange={(next) => {
+                  setAccountIds(next);
+                  setPage(1);
+                }}
+                searchable
+                searchPlaceholder="Buscar conta..."
+                align="right"
+              />
+              <MultiSelect
+                label="Cartões"
+                options={cardOptions}
+                selected={creditCardIds}
+                onChange={(next) => {
+                  setCreditCardIds(next);
+                  setPage(1);
+                }}
+              />
+              <MultiSelect
+                label="Pagamento"
+                options={PAYMENT_METHOD_OPTIONS}
+                selected={paymentMethods}
+                onChange={(next) => {
+                  setPaymentMethods(next as PaymentMethod[]);
+                  setPage(1);
+                }}
+                align="right"
+              />
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Mobile Bottom Sheet de Detalhes & Ações da Transação */}
+      <Dialog
+        open={Boolean(mobileDetailTx)}
+        onClose={() => setMobileDetailTx(null)}
+        title={mobileDetailTx?.description ?? 'Detalhes da Movimentação'}
+        description={
+          mobileDetailTx
+            ? `${mobileDetailTx.category.name} · ${PAYMENT_METHOD_LABELS[mobileDetailTx.paymentMethod]}`
+            : undefined
+        }
+        size="sm"
+      >
+        {mobileDetailTx && (
+          <div className="space-y-4">
+            {/* Value & Status */}
+            <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/40 p-3.5">
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Valor</p>
+                {mobileDetailTx.amountCents === null ? (
+                  <div className="mt-1">
+                    <Badge variant="pending">A definir</Badge>
+                  </div>
+                ) : (
+                  <p
+                    className={cn(
+                      'text-xl font-bold tabular-nums',
+                      mobileDetailTx.type === 'INCOME'
+                        ? 'text-[var(--income)]'
+                        : 'text-[var(--expense)]',
+                    )}
+                  >
+                    {mobileDetailTx.type === 'INCOME' ? '+' : '-'}{' '}
+                    {formatCurrency(mobileDetailTx.amountCents)}
+                  </p>
+                )}
+              </div>
+              <Badge variant={getStatusBadgeVariant(mobileDetailTx.status)}>
+                {TRANSACTION_STATUS_LABELS[mobileDetailTx.status]}
+              </Badge>
+            </div>
+
+            {/* Metadata Grid */}
+            <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                <p className="text-[10px] text-[var(--text-muted)]">Caixa (Liquidação)</p>
+                <p className="mt-0.5 font-medium text-[var(--text)]">
+                  {formatIsoDate(mobileDetailTx.settlementOn)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                <p className="text-[10px] text-[var(--text-muted)]">Competência</p>
+                <p className="mt-0.5 font-medium text-[var(--text)]">
+                  {formatIsoDate(mobileDetailTx.occurredOn)}
+                </p>
+              </div>
+              {(mobileDetailTx.creditCard || mobileDetailTx.account) && (
+                <div className="col-span-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    {mobileDetailTx.creditCard ? 'Cartão de Crédito' : 'Conta'}
+                  </p>
+                  <p className="mt-0.5 font-medium text-[var(--text)]">
+                    {mobileDetailTx.creditCard
+                      ? `${mobileDetailTx.creditCard.name}${mobileDetailTx.creditCard.lastFourDigits ? ` •••• ${mobileDetailTx.creditCard.lastFourDigits}` : ''}`
+                      : mobileDetailTx.account?.name}
+                    {mobileDetailTx.installmentNumber &&
+                      mobileDetailTx.totalInstallments &&
+                      ` · Parcela ${mobileDetailTx.installmentNumber}/${mobileDetailTx.totalInstallments}`}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {mobileDetailTx.notes && (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
+                <p className="text-[10px] text-[var(--text-muted)]">Observações</p>
+                <p className="mt-0.5 text-[var(--text-secondary)]">
+                  {mobileDetailTx.notes}
+                </p>
+              </div>
+            )}
+
+            {/* Ergonomic Touch Action Buttons */}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              {mobileDetailTx.status === 'PENDING' && (
+                <Button
+                  className="col-span-2 h-11"
+                  onClick={() => {
+                    const target = mobileDetailTx;
+                    setMobileDetailTx(null);
+                    setConfirmTarget(target);
+                  }}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirmar Lançamento
+                </Button>
+              )}
+
+              <Button
+                variant="secondary"
+                className="h-10"
+                onClick={() => {
+                  const target = mobileDetailTx;
+                  setMobileDetailTx(null);
+                  setEditingTx(target);
+                  setTxModalOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Editar
+              </Button>
+
+              {mobileDetailTx.status !== 'CANCELLED' ? (
+                <Button
+                  variant="outline"
+                  className="h-10 text-[var(--pending)] border-[var(--pending)]/30"
+                  onClick={() => {
+                    const target = mobileDetailTx;
+                    setMobileDetailTx(null);
+                    setCancelTarget(target);
+                  }}
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  Cancelar
+                </Button>
+              ) : (
+                <Button
+                  variant="danger"
+                  className="h-10"
+                  onClick={() => {
+                    const target = mobileDetailTx;
+                    setMobileDetailTx(null);
+                    setDeleteTarget(target);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir
+                </Button>
+              )}
+
+              {mobileDetailTx.status !== 'CANCELLED' && (
+                <Button
+                  variant="ghost"
+                  className="col-span-2 h-10 text-[var(--expense)] hover:bg-[var(--expense-soft)] hover:text-[var(--expense)]"
+                  onClick={() => {
+                    const target = mobileDetailTx;
+                    setMobileDetailTx(null);
+                    setDeleteTarget(target);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir movimentação
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Dialog>
 
       {/* Modals */}
       <TransactionModal

@@ -165,17 +165,17 @@ export function CalendarPage() {
   const closeConfirmModal = useCallback(() => setConfirmTarget(null), []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       {/* Indicador discreto de atualização */}
-      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-4">
+      <div className="relative h-0.5 w-full overflow-hidden rounded-full bg-transparent -mb-3 lg:-mb-4">
         {isUpdating && (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-[var(--primary)]" />
         )}
       </div>
 
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="hidden lg:block">
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
               Calendário Financeiro
@@ -192,109 +192,174 @@ export function CalendarPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <MonthSelector month={month} onChange={setMonth} />
-          <Button onClick={() => setNewEventModalOpen(true)}>
+        <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end lg:gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <MonthSelector month={month} onChange={setMonth} />
+            {isUpdating && (
+              <Loader2
+                className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)] lg:hidden"
+                aria-label="Atualizando calendário"
+              />
+            )}
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0 lg:h-9 lg:px-3.5 lg:text-sm"
+            onClick={() => setNewEventModalOpen(true)}
+          >
             <Plus className="h-4 w-4" />
-            Novo Evento
+            <span className="sm:hidden">Evento</span>
+            <span className="hidden sm:inline">Novo Evento</span>
           </Button>
         </div>
       </div>
 
       {/* Resumo Mensal do Calendário */}
       {isInitialLoading ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-16 w-full rounded-xl" />
-          ))}
-        </div>
+        <>
+          <Skeleton className="h-16 w-full rounded-xl sm:hidden" />
+          <div className="hidden sm:grid grid-cols-3 gap-3 lg:grid-cols-5">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} className="h-16 w-full rounded-xl" />
+            ))}
+          </div>
+        </>
       ) : summary ? (
-        <div
-          className={cn(
-            'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 transition-opacity duration-200',
-            isUpdating ? 'opacity-75' : 'opacity-100',
-          )}
-        >
-          <Card>
-            <CardContent className="p-3.5">
-              <p className="text-[11px] text-[var(--text-muted)]">Receitas do mês</p>
-              <p className="mt-1 text-base font-semibold text-[var(--income)] tabular-nums">
-                {formatCurrency(summary.incomeTotalCents)}
-              </p>
+        <>
+          {/* Mobile: faixa horizontal compacta em 1 card (economiza ~200px verticais) */}
+          <Card
+            className={cn(
+              'sm:hidden transition-opacity duration-200',
+              isUpdating ? 'opacity-75' : 'opacity-100',
+            )}
+          >
+            <CardContent className="p-3">
+              <div className="grid grid-cols-3 divide-x divide-[var(--border)] text-center tabular-nums">
+                <div className="px-1">
+                  <p className="text-[10px] text-[var(--text-muted)]">Receitas</p>
+                  <p className="mt-0.5 truncate text-xs font-semibold text-[var(--income)]">
+                    {formatCurrencyCompact(summary.incomeTotalCents)}
+                  </p>
+                </div>
+                <div className="px-1">
+                  <p className="text-[10px] text-[var(--text-muted)]">Despesas</p>
+                  <p className="mt-0.5 truncate text-xs font-semibold text-[var(--expense)]">
+                    {formatCurrencyCompact(summary.expenseTotalCents)}
+                  </p>
+                </div>
+                <div className="px-1">
+                  <p className="text-[10px] text-[var(--text-muted)]">Pendências</p>
+                  <p className="mt-0.5 text-xs font-semibold text-[var(--pending)]">
+                    {summary.pendingCount}
+                  </p>
+                </div>
+              </div>
+              {(summary.undefinedAmountCount > 0 || summary.statementsDueCount > 0) && (
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-[var(--border)]/70 pt-2 text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {summary.undefinedAmountCount > 0 && (
+                    <span className="text-[var(--pending)] font-medium">
+                      {summary.undefinedAmountCount} a definir
+                    </span>
+                  )}
+                  {summary.statementsDueCount > 0 && (
+                    <span className="text-[var(--primary)] font-medium">
+                      {summary.statementsDueCount}{' '}
+                      {summary.statementsDueCount === 1 ? 'fatura vencendo' : 'faturas vencendo'}
+                    </span>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 
-          <Card>
-            <CardContent className="p-3.5">
-              <p className="text-[11px] text-[var(--text-muted)]">Despesas do mês</p>
-              <p className="mt-1 text-base font-semibold text-[var(--expense)] tabular-nums">
-                {formatCurrency(summary.expenseTotalCents)}
-              </p>
-            </CardContent>
-          </Card>
+          {/* Desktop / Tablet: 5 KPIs preservados */}
+          <div
+            className={cn(
+              'hidden sm:grid sm:grid-cols-3 gap-3 lg:grid-cols-5 transition-opacity duration-200',
+              isUpdating ? 'opacity-75' : 'opacity-100',
+            )}
+          >
+            <Card>
+              <CardContent className="p-3.5">
+                <p className="text-[11px] text-[var(--text-muted)]">Receitas do mês</p>
+                <p className="mt-1 text-base font-semibold text-[var(--income)] tabular-nums">
+                  {formatCurrency(summary.incomeTotalCents)}
+                </p>
+              </CardContent>
+            </Card>
 
-          <Card>
-            <CardContent className="p-3.5">
-              <p className="text-[11px] text-[var(--text-muted)]">Pendências</p>
-              <p className="mt-1 text-base font-semibold text-[var(--pending)] tabular-nums">
-                {summary.pendingCount}
-              </p>
-            </CardContent>
-          </Card>
+            <Card>
+              <CardContent className="p-3.5">
+                <p className="text-[11px] text-[var(--text-muted)]">Despesas do mês</p>
+                <p className="mt-1 text-base font-semibold text-[var(--expense)] tabular-nums">
+                  {formatCurrency(summary.expenseTotalCents)}
+                </p>
+              </CardContent>
+            </Card>
 
-          <Card>
-            <CardContent className="p-3.5">
-              <p className="text-[11px] text-[var(--text-muted)]">Valores a definir</p>
-              <p className="mt-1 text-base font-semibold text-[var(--text)] tabular-nums">
-                {summary.undefinedAmountCount}
-              </p>
-            </CardContent>
-          </Card>
+            <Card>
+              <CardContent className="p-3.5">
+                <p className="text-[11px] text-[var(--text-muted)]">Pendências</p>
+                <p className="mt-1 text-base font-semibold text-[var(--pending)] tabular-nums">
+                  {summary.pendingCount}
+                </p>
+              </CardContent>
+            </Card>
 
-          <Card className="col-span-2 sm:col-span-1">
-            <CardContent className="p-3.5">
-              <p className="text-[11px] text-[var(--text-muted)]">Faturas vencendo</p>
-              <p className="mt-1 text-base font-semibold text-[var(--primary)] tabular-nums">
-                {summary.statementsDueCount}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+            <Card>
+              <CardContent className="p-3.5">
+                <p className="text-[11px] text-[var(--text-muted)]">Valores a definir</p>
+                <p className="mt-1 text-base font-semibold text-[var(--text)] tabular-nums">
+                  {summary.undefinedAmountCount}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-3.5">
+                <p className="text-[11px] text-[var(--text-muted)]">Faturas vencendo</p>
+                <p className="mt-1 text-base font-semibold text-[var(--primary)] tabular-nums">
+                  {summary.statementsDueCount}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        </>
       ) : null}
 
       {/* Legenda Visual */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4 sm:gap-y-1.5 text-[10px] sm:text-[11px] text-[var(--text-muted)]">
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[var(--income)]" />
+          <span className="h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-[var(--income)]" />
           Receita
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[var(--expense)]/80" />
-          Despesa / Vencimento de fatura
+          <span className="h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-[var(--expense)]/80" />
+          Despesa / Fatura
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[var(--pending)]" />
-          Pendente / A definir
+          <span className="h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-[var(--pending)]" />
+          Pendente
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[var(--info)]" />
-          Fechamento de fatura
+          <span className="h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-[var(--info)]" />
+          Fechamento
         </span>
       </div>
 
       {/* Main Split: Calendar Grid + Selected Day Panel */}
       <div
         className={cn(
-          'grid grid-cols-1 gap-6 xl:grid-cols-12 items-start transition-opacity duration-200',
+          'grid grid-cols-1 gap-4 lg:gap-6 xl:grid-cols-12 items-start transition-opacity duration-200',
           isUpdating ? 'opacity-75' : 'opacity-100',
         )}
       >
         {/* Grade Mensal (7 colunas Dom..Sáb) */}
         <Card className="xl:col-span-8 overflow-hidden">
-          <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
+          <CardHeader className="p-3.5 pb-2 sm:p-5 sm:pb-3 flex-row items-center justify-between space-y-0">
             <div>
-              <CardTitle>{formatYearMonth(month)}</CardTitle>
-              <CardDescription>
+              <CardTitle className="text-sm sm:text-base">{formatYearMonth(month)}</CardTitle>
+              <CardDescription className="hidden sm:block">
                 Clique em qualquer dia para inspecionar eventos ou criar um lançamento
               </CardDescription>
             </div>
@@ -307,14 +372,14 @@ export function CalendarPage() {
                   setSelectedDate(todayIso);
                 }}
               >
-                Ir para hoje
+                Hoje
               </Button>
             )}
           </CardHeader>
 
           <CardContent className="p-2 sm:p-4 pt-0">
             {/* Weekday headers */}
-            <div className="grid grid-cols-7 border-b border-[var(--border)] pb-2 text-center text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <div className="grid grid-cols-7 border-b border-[var(--border)] pb-1.5 sm:pb-2 text-center text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               {WEEKDAY_LABELS.map((day) => (
                 <div key={day}>{day}</div>
               ))}
@@ -323,17 +388,17 @@ export function CalendarPage() {
             {isInitialLoading ? (
               <div className="grid grid-cols-7 gap-1 pt-2">
                 {Array.from({ length: 35 }).map((_, idx) => (
-                  <Skeleton key={idx} className="h-16 sm:h-24 w-full rounded-lg" />
+                  <Skeleton key={idx} className="h-11 sm:h-24 w-full rounded-lg" />
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-7 gap-1 pt-2">
+              <div className="grid grid-cols-7 gap-1 pt-1.5 sm:pt-2">
                 {gridCells.map((cell, index) => {
                   if (!cell.isoDate || !cell.dayNumber) {
                     return (
                       <div
                         key={`empty-${index}`}
-                        className="min-h-[60px] sm:min-h-[92px] rounded-lg bg-[var(--surface-elevated)]/20"
+                        className="h-11 sm:min-h-[92px] sm:h-auto rounded-lg bg-[var(--surface-elevated)]/20"
                       />
                     );
                   }
@@ -349,14 +414,14 @@ export function CalendarPage() {
                       type="button"
                       onClick={() => setSelectedDate(cell.isoDate!)}
                       className={cn(
-                        'group flex min-h-[60px] sm:min-h-[96px] flex-col rounded-lg border p-1.5 text-left transition-all duration-150 cursor-pointer',
+                        'group relative flex h-11 sm:h-auto sm:min-h-[96px] flex-col items-center sm:items-stretch rounded-lg border p-1 sm:p-1.5 text-center sm:text-left transition-all duration-150 cursor-pointer',
                         isSelected
                           ? 'border-[var(--primary)] bg-[var(--primary-soft)]/50 ring-1 ring-[var(--primary)]'
                           : 'border-[var(--border)]/70 bg-[var(--bg)]/50 hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]/60',
                       )}
                     >
                       {/* Day header */}
-                      <div className="flex items-center justify-between gap-1">
+                      <div className="flex w-full items-center justify-center sm:justify-between gap-1">
                         <span
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium tabular-nums',
@@ -373,9 +438,9 @@ export function CalendarPage() {
                         {dayData?.hasUndefinedAmount && (
                           <span
                             title="Dia com lançamento de valor a definir"
-                            className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--pending-soft)] text-[var(--pending)]"
+                            className="absolute right-0.5 top-0.5 sm:static inline-flex h-3.5 w-3.5 sm:h-4 sm:w-4 items-center justify-center rounded-full bg-[var(--pending-soft)] text-[var(--pending)]"
                           >
-                            <AlertTriangle className="h-2.5 w-2.5" />
+                            <AlertTriangle className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
                           </span>
                         )}
                       </div>
@@ -402,7 +467,7 @@ export function CalendarPage() {
 
                       {/* Mobile: compact colored dots */}
                       {events.length > 0 && (
-                        <div className="mt-auto flex flex-wrap items-center gap-1 pt-1 sm:hidden">
+                        <div className="mt-auto flex items-center justify-center gap-0.5 sm:hidden">
                           {events.slice(0, 4).map((ev) => (
                             <span
                               key={`${ev.kind}-${ev.id}`}
@@ -413,7 +478,7 @@ export function CalendarPage() {
                             />
                           ))}
                           {events.length > 4 && (
-                            <span className="text-[9px] text-[var(--text-muted)]">
+                            <span className="text-[8px] leading-none text-[var(--text-muted)]">
                               +
                             </span>
                           )}
@@ -429,7 +494,7 @@ export function CalendarPage() {
 
         {/* Painel de Detalhes do Dia Selecionado */}
         <Card className="xl:col-span-4 xl:sticky xl:top-6">
-          <CardHeader className="border-b border-[var(--border)] pb-4">
+          <CardHeader className="border-b border-[var(--border)] p-4 sm:p-5 pb-3.5 sm:pb-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">

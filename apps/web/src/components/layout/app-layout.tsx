@@ -6,8 +6,8 @@ import {
   CreditCard,
   Landmark,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
-  Menu,
   Moon,
   Plus,
   Repeat,
@@ -17,11 +17,11 @@ import {
   Tags,
   Target,
   Wallet,
-  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { TransactionModal } from '@/components/transactions/transaction-modal';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/contexts/theme-context';
@@ -40,17 +40,72 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Configurações', icon: Settings, end: false },
 ] as const;
 
+const MORE_SHEET_ITEMS = [
+  {
+    to: '/cards',
+    label: 'Cartões & Faturas',
+    icon: CreditCard,
+    iconBg: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  },
+  {
+    to: '/goals',
+    label: 'Metas',
+    icon: Target,
+    iconBg: 'bg-[var(--income-soft)] text-[var(--income)]',
+  },
+  {
+    to: '/wishlist',
+    label: 'Lista de Desejos',
+    icon: Sparkles,
+    iconBg: 'bg-[var(--pending-soft)] text-[var(--pending)]',
+  },
+  {
+    to: '/accounts',
+    label: 'Contas',
+    icon: Landmark,
+    iconBg: 'bg-[var(--info-soft)] text-[var(--info)]',
+  },
+  {
+    to: '/recurrences',
+    label: 'Recorrências',
+    icon: Repeat,
+    iconBg: 'bg-[var(--expense-soft)] text-[var(--expense)]',
+  },
+  {
+    to: '/categories',
+    label: 'Categorias',
+    icon: Tags,
+    iconBg: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  },
+  {
+    to: '/settings',
+    label: 'Configurações',
+    icon: Settings,
+    iconBg: 'bg-[var(--surface-elevated)] text-[var(--text-secondary)]',
+  },
+] as const;
+
+const MORE_PATHS = new Set<string>(MORE_SHEET_ITEMS.map((i) => i.to));
+
+function getMobilePageTitle(pathname: string): string {
+  const match = NAV_ITEMS.find((item) =>
+    item.end ? pathname === item.to : pathname.startsWith(item.to),
+  );
+  return match?.label ?? 'Finanças';
+}
+
 export function AppLayout() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
+  const closeMoreSheet = useCallback(() => setMoreSheetOpen(false), []);
   const closeQuickModal = useCallback(() => setQuickModalOpen(false), []);
   const closeLogoutConfirm = useCallback(() => setLogoutConfirmOpen(false), []);
 
@@ -75,179 +130,148 @@ export function AppLayout() {
         .join('')
     : 'U';
 
-  const renderSidebarContent = (isMobile = false) => (
-    <div className="flex h-full flex-col">
-      {/* Brand */}
-      <div className="flex h-16 items-center justify-between border-b border-[var(--border)] px-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs">
-            <Wallet className="h-4 w-4" />
-          </div>
-          <div className="leading-tight">
-            <span className="block text-sm font-semibold tracking-tight text-[var(--text)]">
-              Finanças
-            </span>
-            <span className="block text-[11px] text-[var(--text-muted)]">
-              Controle Pessoal
-            </span>
-          </div>
-        </div>
-        {isMobile && (
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Fechar menu"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        )}
-      </div>
+  const isMoreActive =
+    moreSheetOpen ||
+    Array.from(MORE_PATHS).some((p) => location.pathname.startsWith(p));
 
-      {/* Primary Action */}
-      <div className="px-4 pt-4 pb-2">
-        <Button
-          className="w-full justify-center"
-          onClick={() => {
-            setMobileMenuOpen(false);
-            setQuickModalOpen(true);
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          Nova Movimentação
-        </Button>
-      </div>
-
-      {/* Navigation */}
-      <nav aria-label="Navegação principal" className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              onClick={() => setMobileMenuOpen(false)}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150',
-                  isActive
-                    ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
-                )
-              }
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
-            </NavLink>
-          );
-        })}
-      </nav>
-
-      {/* Footer: Theme toggle + User info + Logout */}
-      <div className="border-t border-[var(--border)] p-3 space-y-2.5">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
-          aria-label="Alternar tema claro e escuro"
-        >
-          <span className="flex items-center gap-2">
-            {theme === 'dark' ? (
-              <Moon className="h-3.5 w-3.5 text-[var(--primary)]" />
-            ) : (
-              <Sun className="h-3.5 w-3.5 text-[var(--pending)]" />
-            )}
-            <span>Tema {theme === 'dark' ? 'Escuro' : 'Claro'}</span>
-          </span>
-          <span className="text-[11px] text-[var(--text-muted)]">Alternar</span>
-        </button>
-
-        <div className="flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)]/60 p-1.5">
-          <Link
-            to="/settings"
-            onClick={() => setMobileMenuOpen(false)}
-            title="Abrir configurações da conta"
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1 transition-colors hover:bg-[var(--surface-hover)]/70"
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)]">
-              {userInitials}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-[var(--text)]">
-                {user?.name}
-              </p>
-              <p className="truncate text-[11px] text-[var(--text-muted)]">
-                {user?.email}
-              </p>
-            </div>
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setLogoutConfirmOpen(true);
-            }}
-            disabled={isLoggingOut}
-            title="Sair"
-            aria-label="Sair da conta"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--expense-soft)] hover:text-[var(--expense)] cursor-pointer disabled:opacity-50"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  const mobileTitle = getMobilePageTitle(location.pathname);
 
   return (
     <div className="flex min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      {/* Desktop Fixed Sidebar */}
+      {/* Desktop Fixed Sidebar (100% preservada em lg+) */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col border-r border-[var(--border)] bg-[var(--surface)]">
-        {renderSidebarContent(false)}
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div
-            className="dialog-backdrop-enter fixed inset-0 bg-black/60 backdrop-blur-[2px]"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-md)]">
-            {renderSidebarContent(true)}
-          </aside>
-        </div>
-      )}
-
-      {/* Main Column */}
-      <div className="flex flex-1 flex-col lg:pl-64 min-w-0">
-        {/* Mobile Header */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/90 px-4 backdrop-blur-md lg:hidden">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Abrir menu"
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] cursor-pointer"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)]">
-                <Wallet className="h-3.5 w-3.5" />
+        <div className="flex h-full flex-col">
+          {/* Brand */}
+          <div className="flex h-16 items-center justify-between border-b border-[var(--border)] px-5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs">
+                <Wallet className="h-4 w-4" />
               </div>
-              <span className="text-sm font-semibold tracking-tight">Finanças</span>
+              <div className="leading-tight">
+                <span className="block text-sm font-semibold tracking-tight text-[var(--text)]">
+                  Finanças
+                </span>
+                <span className="block text-[11px] text-[var(--text-muted)]">
+                  Controle Pessoal
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          {/* Primary Action */}
+          <div className="px-4 pt-4 pb-2">
+            <Button
+              className="w-full justify-center"
+              onClick={() => setQuickModalOpen(true)}
+            >
+              <Plus className="h-4 w-4" />
+              Nova Movimentação
+            </Button>
+          </div>
+
+          {/* Navigation */}
+          <nav
+            aria-label="Navegação principal"
+            className="flex-1 space-y-1 overflow-y-auto px-3 py-3"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150',
+                      isActive
+                        ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
+                    )
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          {/* Footer: Theme toggle + User info + Logout */}
+          <div className="border-t border-[var(--border)] p-3 space-y-2.5">
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label="Alternar tema"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] cursor-pointer"
+              className="flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+              aria-label="Alternar tema claro e escuro"
+            >
+              <span className="flex items-center gap-2">
+                {theme === 'dark' ? (
+                  <Moon className="h-3.5 w-3.5 text-[var(--primary)]" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5 text-[var(--pending)]" />
+                )}
+                <span>Tema {theme === 'dark' ? 'Escuro' : 'Claro'}</span>
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">Alternar</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)]/60 p-1.5">
+              <Link
+                to="/settings"
+                title="Abrir configurações da conta"
+                className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1 transition-colors hover:bg-[var(--surface-hover)]/70"
+              >
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)]">
+                  {userInitials}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-[var(--text)]">
+                    {user?.name}
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--text-muted)]">
+                    {user?.email}
+                  </p>
+                </div>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(true)}
+                disabled={isLoggingOut}
+                title="Sair"
+                aria-label="Sair da conta"
+                className="rounded-lg p-1.5 text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--expense-soft)] hover:text-[var(--expense)] cursor-pointer disabled:opacity-50"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex flex-1 flex-col lg:pl-64 min-w-0">
+        {/* Compact Mobile Header (App-Like — sem hambúrguer nem botão Nova competindo) */}
+        <header className="sticky top-0 z-20 flex h-13 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/92 px-3.5 backdrop-blur-md lg:hidden">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link
+              to="/"
+              aria-label="Ir para o início"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs"
+            >
+              <Wallet className="h-3.5 w-3.5" />
+            </Link>
+            <span className="truncate text-sm font-semibold tracking-tight text-[var(--text)]">
+              {mobileTitle}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Alternar tema claro e escuro"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-all duration-150 active:scale-95 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4" />
@@ -255,20 +279,183 @@ export function AppLayout() {
                 <Moon className="h-4 w-4" />
               )}
             </button>
-            <Button size="sm" onClick={() => setQuickModalOpen(true)}>
-              <Plus className="h-3.5 w-3.5" />
-              Nova
-            </Button>
+
+            <Link
+              to="/settings"
+              aria-label="Configurações da conta"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)] border border-[var(--primary)]/20 transition-all duration-150 active:scale-95"
+            >
+              {userInitials}
+            </Link>
           </div>
         </header>
 
         {/* Page Content */}
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-4 pb-24 sm:px-6 lg:px-8 lg:pt-6 lg:pb-12">
           <div key={location.pathname} className="page-enter">
             <Outlet />
           </div>
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (Zona do Polegar — 5 posições) */}
+      <nav
+        aria-label="Navegação inferior"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
+          {/* 1. Início */}
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) =>
+              cn(
+                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                isActive
+                  ? 'text-[var(--primary)]'
+                  : 'text-[var(--text-muted)] active:text-[var(--text)]',
+              )
+            }
+          >
+            <LayoutDashboard className="h-5 w-5" />
+            <span>Início</span>
+          </NavLink>
+
+          {/* 2. Extrato */}
+          <NavLink
+            to="/transactions"
+            className={({ isActive }) =>
+              cn(
+                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                isActive
+                  ? 'text-[var(--primary)]'
+                  : 'text-[var(--text-muted)] active:text-[var(--text)]',
+              )
+            }
+          >
+            <ArrowLeftRight className="h-5 w-5" />
+            <span>Extrato</span>
+          </NavLink>
+
+          {/* 3. Botão Central + (Destaque) */}
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => setQuickModalOpen(true)}
+              aria-label="Nova movimentação"
+              className="flex h-12 w-12 -mt-4 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-md)] ring-4 ring-[var(--bg)] transition-transform duration-150 active:scale-95 cursor-pointer"
+            >
+              <Plus className="h-6 w-6" strokeWidth={2.5} />
+            </button>
+          </div>
+
+          {/* 4. Calendário */}
+          <NavLink
+            to="/calendar"
+            className={({ isActive }) =>
+              cn(
+                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                isActive
+                  ? 'text-[var(--primary)]'
+                  : 'text-[var(--text-muted)] active:text-[var(--text)]',
+              )
+            }
+          >
+            <CalendarDays className="h-5 w-5" />
+            <span>Calendário</span>
+          </NavLink>
+
+          {/* 5. Mais */}
+          <button
+            type="button"
+            onClick={() => setMoreSheetOpen(true)}
+            aria-label="Mais opções"
+            aria-expanded={moreSheetOpen}
+            className={cn(
+              'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors cursor-pointer',
+              isMoreActive
+                ? 'text-[var(--primary)]'
+                : 'text-[var(--text-muted)] active:text-[var(--text)]',
+            )}
+          >
+            <LayoutGrid className="h-5 w-5" />
+            <span>Mais</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Bottom Sheet "Mais" (Mobile) */}
+      <Dialog
+        open={moreSheetOpen}
+        onClose={closeMoreSheet}
+        title="Mais opções"
+        description="Acesse cadastros, planejamento e configurações"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2.5">
+            {MORE_SHEET_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = location.pathname.startsWith(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  onClick={closeMoreSheet}
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-xl border p-3 transition-all duration-150 active:scale-[0.98]',
+                    active
+                      ? 'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50 text-[var(--primary)]'
+                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)] hover:bg-[var(--surface-elevated)]',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+                      item.iconBg,
+                    )}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="text-xs font-medium leading-tight">
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Resumo do usuário + Logout */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/50 p-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)]">
+                {userInitials}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-[var(--text)]">
+                  {user?.name}
+                </p>
+                <p className="truncate text-[11px] text-[var(--text-muted)]">
+                  {user?.email}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setMoreSheetOpen(false);
+                setLogoutConfirmOpen(true);
+              }}
+              className="shrink-0 text-[var(--expense)] border-[var(--expense)]/30 hover:bg-[var(--expense-soft)]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sair
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       {/* Global Unified Transaction Modal (Simples + Compra Parcelada) */}
       <TransactionModal
