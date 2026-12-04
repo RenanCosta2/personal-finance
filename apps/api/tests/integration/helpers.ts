@@ -95,6 +95,12 @@ export async function cleanupTestUsers(userIds: string[]): Promise<void> {
     return;
   }
 
+  await prisma.wishlistItem.deleteMany({
+    where: { userId: { in: userIds } },
+  });
+  await prisma.financialGoal.deleteMany({
+    where: { userId: { in: userIds } },
+  });
   await prisma.transaction.deleteMany({
     where: { userId: { in: userIds } },
   });
