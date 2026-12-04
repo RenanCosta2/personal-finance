@@ -4,7 +4,7 @@
 #   docker build -f apps/api/Dockerfile -t financas-pessoais-api .
 # ============================================================================
 
-# --- Stage 1: Build (compilacao TS + Prisma Client) ---
+# --- Stage 1: Build (compilacao TS + Prisma Client 6) ---
 FROM node:22-alpine AS builder
 
 RUN apk add --no-cache openssl libc6-compat
@@ -31,10 +31,8 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY apps/api/package.json ./apps/api/
-COPY apps/api/prisma/schema.prisma ./apps/api/prisma/schema.prisma
 
-RUN npm ci --workspace=apps/api --include-workspace-root=false --omit=dev \
-  && npx --workspace=apps/api prisma generate
+RUN npm ci --workspace=apps/api --include-workspace-root=false --omit=dev
 
 # --- Stage 3: Runtime minimo com usuario non-root ---
 FROM node:22-alpine AS runner
@@ -48,6 +46,7 @@ ENV PORT=3333
 WORKDIR /app
 
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
