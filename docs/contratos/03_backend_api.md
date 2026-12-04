@@ -789,3 +789,151 @@ Retorna série mensal ordenada cronologicamente para gráficos de evolução (Re
    - Dashboard Mensal (seletor de mês + toggle **Regime de Caixa / Competência**, cards de resumo, alerta de `undefinedPendingCount`, gráficos por categoria e fluxo de caixa Recharts, resumo de faturas e lista de próximas pendências com confirmação rápida).
    - Movimentações (filtros completos, paginação, modal de transação simples, modal de parcelamento no cartão, confirmação rápida de pendentes indefinidas e exclusão de parcela/grupo).
    - Cadastros: Contas Bancárias, Cartões de Crédito & Faturas (com detalhe e botão "Pagar Fatura"), Categorias (respeitando `isSystem: true` como somente leitura) e Recorrências.
+
+---
+
+## 7. Atualizações — Onda 2 (Multi-filtros, Totalizador, Filtros Dashboard & Configurações)
+
+Todas as evoluções da Onda 2 são **100% aditivas e retrocompatíveis** com o contrato da Fase 1 (nenhuma migration de banco foi necessária).
+
+### 7.1 Convenção de Query Params Multi-valor
+Todos os novos filtros plurais aceitam na query string qualquer um dos três formatos (espaços, itens vazios e duplicatas são removidos automaticamente):
+- **CSV:** `?categoryIds=uuid1,uuid2`
+- **Parâmetro repetido:** `?categoryIds=uuid1&categoryIds=uuid2`
+- **Valor único:** `?categoryIds=uuid1`
+
+### 7.2 Evolução de `GET /api/v1/transactions`
+
+#### Novos Query Params (Mantendo Todos os Singulares)
+| Parâmetro | Tipo | Regras |
+|---|---|---|
+| `months` | lista de `YYYY-MM` (máx. 24) | Suporta meses não consecutivos (ex.: `months=2026-01,2026-05`). **Precedência de período:** `months` > `month` > `from`/`to`. Materializa recorrências até o último dia do maior mês informado (respeitando limite seguro de +12 meses). |
+| `types` | lista de `TransactionType` | `INCOME`, `EXPENSE`. Se `type` também for enviado, combina ambos sem duplicatas. |
+| `statuses` | lista de `TransactionStatus` | `PENDING`, `CONFIRMED`, `CANCELLED`. Combina com `status` se ambos forem enviados. |
+| `categoryIds` | lista de UUID (máx. 50) | Combina com `categoryId` se ambos forem enviados. |
+| `accountIds` | lista de UUID (máx. 50) | Combina com `accountId` se ambos forem enviados. |
+| `creditCardIds` | lista de UUID (máx. 50) | Combina com `creditCardId` se ambos forem enviados. |
+| `paymentMethods` | lista de `PaymentMethod` | Combina com `paymentMethod` se ambos forem enviados. |
+
+#### Novo Bloco `summary` no Response `200 OK`
+Calculado em `BigInt` exato sobre **todo o conjunto filtrado** (independente de `page`/`pageSize`). Transações com `status === "CANCELLED"` não entram nos somatórios monetários, mas são contabilizadas em `cancelledCount`.
+
+```json
+{
+  "data": [ /* TransactionDto[] da página atual */ ],
+  "meta": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 42,
+    "totalPages": 3
+  },
+  "summary": {
+    "totalCount": 42,
+    "incomeConfirmedCents": 500000,
+    "incomePendingCents": 0,
+    "incomeTotalCents": 500000,
+    "expenseConfirmedCents": 120000,
+    "expensePendingCents": 85000,
+    "expenseTotalCents": 205000,
+    "netTotalCents": 295000,
+    "undefinedAmountCount": 2,
+    "cancelledCount": 1
+  }
+}
+```
+
+### 7.3 Filtros Opcionais no Dashboard (`GET /api/v1/dashboard/summary` e `/cashflow`)
+
+Quando nenhum filtro é enviado, ambos mantêm o comportamento padrão (visão geral completa do período).
+
+#### Novos Query Params Opcionais (em `/summary` e `/cashflow`)
+- `types`: lista de `INCOME | EXPENSE`
+- `statuses`: lista de `PENDING | CONFIRMED` (`CANCELLED` nunca entra nos totais do dashboard)
+- `categoryIds`: lista de UUID
+- `accountIds`: lista de UUID
+- `creditCardIds`: lista de UUID (em `/summary`, filtra também o array `statements` pelas faturas dos cartões selecionados)
+- `paymentMethods`: lista de `PaymentMethod`
+
+#### Novo Campo `appliedFilters` no Response `200 OK` (em `/summary` e `/cashflow`)
+Sempre presente com arrays explícitos (vazios `[]` quando não filtrados) para sincronização do estado da UI:
+
+```json
+{
+  "appliedFilters": {
+    "types": [],
+    "statuses": ["CONFIRMED"],
+    "categoryIds": ["c1111111-2222-3333-4444-555555555555"],
+    "accountIds": [],
+    "creditCardIds": ["a2c8d3e4-1111-4444-8888-222233334444"],
+    "paymentMethods": []
+  }
+}
+```
+
+### 7.4 Configurações da Conta (`/api/v1/auth/me` e `/api/v1/auth/change-password`)
+
+#### `PATCH /api/v1/auth/me` (Autenticado)
+Atualiza nome e/ou e-mail do usuário autenticado. Exige pelo menos `name` ou `email`.
+- Alterar apenas `name`: **não exige** `currentPassword`.
+- Alterar `email` (quando diferente do e-mail atual normalizado): **exige** `currentPassword` (`400 VALIDATION_ERROR` se omitida, `401 UNAUTHORIZED` se incorreta, `409 CONFLICT` se e-mail já estiver em uso por outro usuário ativo).
+- Grava auditoria `UPDATE_PROFILE` (sem senhas).
+
+- **Request JSON:**
+```json
+{
+  "name": "Maria Oliveira",
+  "email": "maria.nova@exemplo.com",
+  "currentPassword": "MinhaSenhaForte#2026"
+}
+```
+- **Response `200 OK`:**
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Maria Oliveira",
+    "email": "maria.nova@exemplo.com",
+    "role": "USER",
+    "createdAt": "2026-05-01T12:00:00.000Z"
+  }
+}
+```
+
+#### `POST /api/v1/auth/change-password` (Autenticado · Rate limit: 10 req/min · Enviar `credentials: 'include'`)
+Altera a senha com Argon2id, **revoga todos os refresh tokens ativos** do usuário (desconectando outros dispositivos), cria nova sessão em nova `familyId`, atualiza o cookie `HttpOnly` `refresh_token` e retorna novo `accessToken`.
+- Senha atual incorreta → `401 UNAUTHORIZED` (`Senha atual incorreta.`) + auditoria `CHANGE_PASSWORD_FAILED`.
+- `newPassword === currentPassword` → `400 VALIDATION_ERROR`.
+- Sucesso → auditoria `CHANGE_PASSWORD`.
+
+- **Request JSON:**
+```json
+{
+  "currentPassword": "MinhaSenhaForte#2026",
+  "newPassword": "NovaSenhaSuperForte#2027"
+}
+```
+- **Response `200 OK`:**
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Maria Oliveira",
+    "email": "maria.nova@exemplo.com",
+    "role": "USER",
+    "createdAt": "2026-05-01T12:00:00.000Z"
+  },
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+> **Nota para o Frontend:** ao concluir `POST /api/v1/auth/change-password`, atualizar imediatamente o `accessToken` e `user` mantidos em memória com os valores retornados no response `200`.
+
+### 7.5 Resultado das Validações Executadas (Onda 2)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Compilação TypeScript da API | `npx --workspace=apps/api tsc` | **Aprovado** (0 erros) |
+| Testes Unitários | `npm test` | **27/27 aprovados** (23 da Fase 1 + 4 de `csvOrArraySchema`) |
+| Testes de Integração (PostgreSQL real) | `npm test` | **12/12 aprovados** (8 da Fase 1 + 4 da Onda 2: multi-filtros/summary, filtros dashboard, `PATCH /auth/me`, `POST /auth/change-password`) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
