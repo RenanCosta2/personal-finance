@@ -1,0 +1,389 @@
+// ============================================================================
+// Prisma Schema — Plataforma de Finanças Pessoais (MVP — Fase 1)
+// Banco de Dados: PostgreSQL 16+ (Docker local / Supabase ou Neon em produção)
+// ============================================================================
+// Nota: Regras de integridade avançadas (CHECK constraints e índices parciais /
+// funcionais case-insensitive) estão definidas em:
+//   prisma/migrations/custom_constraints.sql
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum UserRole {
+  USER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  DIGITAL_WALLET
+  CASH
+  INVESTMENT
+  OTHER
+
+  @@map("account_type")
+}
+
+enum CategoryType {
+  INCOME
+  EXPENSE
+  BOTH
+
+  @@map("category_type")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+
+  @@map("transaction_type")
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+
+  @@map("transaction_status")
+}
+
+enum PaymentMethod {
+  PIX
+  DEBIT
+  CREDIT
+  CASH
+  BOLETO
+  BANK_TRANSFER
+  OTHER
+
+  @@map("payment_method")
+}
+
+enum StatementStatus {
+  OPEN
+  CLOSED
+  PAID
+
+  @@map("statement_status")
+}
+
+enum RecurrenceFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+  CUSTOM
+
+  @@map("recurrence_frequency")
+}
+
+enum RecurrenceIntervalUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+
+  @@map("recurrence_interval_unit")
+}
+
+// ============================================================================
+// 1. Autenticação e Usuários
+// ============================================================================
+
+model User {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String    @db.VarChar(120)
+  /// Unicidade case-insensitive para registros ativos garantida via índice parcial
+  /// uq_users_email_active (LOWER(email) WHERE deleted_at IS NULL).
+  email        String    @db.VarChar(255)
+  passwordHash String    @map("password_hash") @db.Text
+  role         UserRole  @default(USER)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  refreshTokens        RefreshToken[]
+  accounts             Account[]
+  creditCards          CreditCard[]
+  creditCardStatements CreditCardStatement[]
+  categories           Category[]
+  installmentGroups    InstallmentGroup[]
+  recurrenceRules      RecurrenceRule[]
+  transactions         Transaction[]
+  idempotencyKeys      IdempotencyKey[]
+  auditLogs            AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Text
+  familyId  String    @map("family_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  ipAddress String?   @map("ip_address") @db.VarChar(45)
+  userAgent String?   @map("user_agent") @db.Text
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_refresh_tokens_user_id")
+  @@index([familyId], map: "idx_refresh_tokens_family_id")
+  @@index([expiresAt], map: "idx_refresh_tokens_expires_at")
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// 2. Cadastros Financeiros Base (Contas, Cartões, Faturas e Categorias)
+// ============================================================================
+
+model Account {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  name        String      @db.VarChar(80)
+  institution String?     @db.VarChar(80)
+  type        AccountType
+  color       String?     @db.VarChar(7)
+  isArchived  Boolean     @default(false) @map("is_archived")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(6)
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  creditCards     CreditCard[]
+  recurrenceRules RecurrenceRule[]
+  transactions    Transaction[]
+
+  @@index([userId], map: "idx_accounts_user_id")
+  @@map("accounts")
+}
+
+model CreditCard {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  accountId        String?   @map("account_id") @db.Uuid
+  name             String    @db.VarChar(80)
+  lastFourDigits   String?   @map("last_four_digits") @db.Char(4)
+  creditLimitCents BigInt?   @map("credit_limit_cents")
+  closingDay       Int       @map("closing_day") @db.SmallInt
+  dueDay           Int       @map("due_day") @db.SmallInt
+  isArchived       Boolean   @default(false) @map("is_archived")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  account           Account?              @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  statements        CreditCardStatement[]
+  installmentGroups InstallmentGroup[]
+  recurrenceRules   RecurrenceRule[]
+  transactions      Transaction[]
+
+  @@index([userId], map: "idx_credit_cards_user_id")
+  @@index([accountId], map: "idx_credit_cards_account_id")
+  @@map("credit_cards")
+}
+
+model CreditCardStatement {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String          @map("user_id") @db.Uuid
+  creditCardId   String          @map("credit_card_id") @db.Uuid
+  referenceYear  Int             @map("reference_year") @db.SmallInt
+  referenceMonth Int             @map("reference_month") @db.SmallInt
+  closingOn      DateTime        @map("closing_on") @db.Date
+  dueOn          DateTime        @map("due_on") @db.Date
+  status         StatementStatus @default(OPEN)
+  paidAt         DateTime?       @map("paid_at") @db.Timestamptz(6)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  creditCard   CreditCard    @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  transactions Transaction[]
+
+  @@unique([creditCardId, referenceYear, referenceMonth], map: "uq_credit_card_statements_card_period")
+  @@index([userId], map: "idx_credit_card_statements_user_id")
+  @@index([userId, status, dueOn], map: "idx_credit_card_statements_user_status_due")
+  @@map("credit_card_statements")
+}
+
+model Category {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?      @map("user_id") @db.Uuid
+  name      String       @db.VarChar(60)
+  type      CategoryType
+  icon      String?      @db.VarChar(40)
+  color     String?      @db.VarChar(7)
+  isSystem  Boolean      @default(false) @map("is_system")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+
+  user            User?            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  recurrenceRules RecurrenceRule[]
+  transactions    Transaction[]
+
+  @@index([userId], map: "idx_categories_user_id")
+  @@index([isSystem, type], map: "idx_categories_system_type")
+  @@map("categories")
+}
+
+// ============================================================================
+// 3. Motor de Movimentações (Parcelamentos, Recorrências e Transações)
+// ============================================================================
+
+model InstallmentGroup {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  description       String   @db.VarChar(255)
+  totalAmountCents  BigInt   @map("total_amount_cents")
+  totalInstallments Int      @map("total_installments") @db.SmallInt
+  currency          String   @default("BRL") @db.Char(3)
+  purchaseOn        DateTime @map("purchase_on") @db.Date
+  creditCardId      String?  @map("credit_card_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  creditCard   CreditCard?   @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  transactions Transaction[]
+
+  @@index([userId], map: "idx_installment_groups_user_id")
+  @@index([creditCardId], map: "idx_installment_groups_credit_card_id")
+  @@map("installment_groups")
+}
+
+model RecurrenceRule {
+  id                 String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String                  @map("user_id") @db.Uuid
+  type               TransactionType
+  description        String                  @db.VarChar(255)
+  defaultAmountCents BigInt?                 @map("default_amount_cents")
+  isAmountUndefined  Boolean                 @default(false) @map("is_amount_undefined")
+  currency           String                  @default("BRL") @db.Char(3)
+  categoryId         String                  @map("category_id") @db.Uuid
+  accountId          String?                 @map("account_id") @db.Uuid
+  creditCardId       String?                 @map("credit_card_id") @db.Uuid
+  paymentMethod      PaymentMethod           @map("payment_method")
+  frequency          RecurrenceFrequency
+  intervalValue      Int                     @default(1) @map("interval_value") @db.SmallInt
+  intervalUnit       RecurrenceIntervalUnit? @map("interval_unit")
+  startOn            DateTime                @map("start_on") @db.Date
+  endOn              DateTime?               @map("end_on") @db.Date
+  dayOfMonth         Int?                    @map("day_of_month") @db.SmallInt
+  isActive           Boolean                 @default(true) @map("is_active")
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime?               @map("deleted_at") @db.Timestamptz(6)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  category     Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  creditCard   CreditCard?   @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  transactions Transaction[]
+
+  @@index([userId], map: "idx_recurrence_rules_user_id")
+  @@index([categoryId], map: "idx_recurrence_rules_category_id")
+  @@map("recurrence_rules")
+}
+
+model Transaction {
+  id                     String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                 String            @map("user_id") @db.Uuid
+  type                   TransactionType
+  status                 TransactionStatus @default(CONFIRMED)
+  amountCents            BigInt?           @map("amount_cents")
+  currency               String            @default("BRL") @db.Char(3)
+  description            String            @db.VarChar(255)
+  notes                  String?           @db.Text
+  occurredOn             DateTime          @map("occurred_on") @db.Date
+  settlementOn           DateTime          @map("settlement_on") @db.Date
+  paymentMethod          PaymentMethod     @map("payment_method")
+  categoryId             String            @map("category_id") @db.Uuid
+  accountId              String?           @map("account_id") @db.Uuid
+  creditCardId           String?           @map("credit_card_id") @db.Uuid
+  statementId            String?           @map("statement_id") @db.Uuid
+  installmentGroupId     String?           @map("installment_group_id") @db.Uuid
+  installmentNumber      Int?              @map("installment_number") @db.SmallInt
+  totalInstallments      Int?              @map("total_installments") @db.SmallInt
+  recurrenceRuleId       String?           @map("recurrence_rule_id") @db.Uuid
+  recurrenceOccurrenceOn DateTime?         @map("recurrence_occurrence_on") @db.Date
+  createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt              DateTime?         @map("deleted_at") @db.Timestamptz(6)
+
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  category         Category             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  account          Account?             @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  creditCard       CreditCard?          @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  statement        CreditCardStatement? @relation(fields: [statementId], references: [id], onDelete: Restrict)
+  installmentGroup InstallmentGroup?    @relation(fields: [installmentGroupId], references: [id], onDelete: Restrict)
+  recurrenceRule   RecurrenceRule?      @relation(fields: [recurrenceRuleId], references: [id], onDelete: Restrict)
+
+  @@index([userId], map: "idx_transactions_user_id")
+  @@index([accountId], map: "idx_transactions_account_id")
+  @@index([creditCardId], map: "idx_transactions_credit_card_id")
+  @@index([installmentGroupId], map: "idx_transactions_installment_group_id")
+  @@map("transactions")
+}
+
+// ============================================================================
+// 4. Confiabilidade e Auditoria (Idempotência e Logs)
+// ============================================================================
+
+model IdempotencyKey {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  key            String   @db.VarChar(128)
+  requestMethod  String   @map("request_method") @db.VarChar(10)
+  requestPath    String   @map("request_path") @db.VarChar(255)
+  requestHash    String   @map("request_hash") @db.VarChar(64)
+  responseStatus Int?     @map("response_status") @db.SmallInt
+  responseBody   Json?    @map("response_body") @db.JsonB
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key], map: "uq_idempotency_keys_user_key")
+  @@index([expiresAt], map: "idx_idempotency_keys_expires_at")
+  @@map("idempotency_keys")
+}
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  entityType String   @map("entity_type") @db.VarChar(50)
+  entityId   String?  @map("entity_id") @db.Uuid
+  action     String   @db.VarChar(50)
+  oldValues  Json?    @map("old_values") @db.JsonB
+  newValues  Json?    @map("new_values") @db.JsonB
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)], map: "idx_audit_logs_user_created")
+  @@index([entityType, entityId], map: "idx_audit_logs_entity")
+  @@index([createdAt(sort: Desc)], map: "idx_audit_logs_created_at")
+  @@map("audit_logs")
+}
