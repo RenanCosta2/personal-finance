@@ -342,3 +342,43 @@ Evoluções implementadas exclusivamente em `apps/web/src/` consumindo os endpoi
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `455.61 kB`, `vendor-charts`: `482.25 kB`, CSS: `49.05 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`55/55` testes verdes**) |
+
+---
+
+## 10. Atualizações Onda 5 (Experiência Mobile App-Like & PWA)
+
+Evoluções implementadas exclusivamente em `apps/web/` transformando a experiência mobile (`360px–430px`) em uma interface **App-Like** ergonômica (navegação na zona do polegar, Bottom Sheets, alta densidade informacional e instalável como PWA), **preservando 100% dos layouts Desktop (`md:` / `lg:`) e fluxos existentes**.
+
+### 10.1 PWA Instalável, Safe Area & Animações Mobile
+- **`apps/web/public/icon.svg` e `apps/web/public/manifest.webmanifest`:** adicionados ícone vetorial minimalista (`purpose: "any maskable"`) e Web App Manifest (`display: "standalone"`, `start_url: "/"`, `theme_color`/`background_color` `#09090b`) para instalação nativa via *"Adicionar à Tela Inicial"* (iOS / Android).
+- **`apps/web/index.html` e `apps/web/src/contexts/theme-context.tsx`:** adicionados `viewport-fit=cover`, metadados Apple Web App (`apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`), `<link rel="manifest">` e sincronização dinâmica de `<meta name="theme-color">` entre `#09090b` (Escuro) e `#f8fafc` (Claro) tanto no script anti-FOUC quanto ao alternar tema.
+- **`apps/web/src/index.css`:** adicionados `@keyframes sheet-enter`, classe responsiva `.dialog-panel-enter` (`sheet-enter` em `< 640px`, `dialog-enter` em `>= 640px`, respeitando `prefers-reduced-motion`) e utilitário `.no-scrollbar` para carrosséis e chips horizontais limpos.
+
+### 10.2 `Dialog` como Bottom Sheet no Mobile
+- **`apps/web/src/components/ui/dialog.tsx`:** em viewports `< 640px`, todos os modais do app abrem automaticamente como **Bottom Sheets** ancorados na base (`items-end sm:items-center`, `rounded-t-2xl sm:rounded-2xl`, `max-h-[92dvh] sm:max-h-[90vh]`), com handle visual de arraste (`sm:hidden`), padding inferior seguro (`env(safe-area-inset-bottom)`) e preservação integral do scroll-lock global (`openDialogCount`) e `onCloseRef`.
+
+### 10.3 Navegação na Zona do Polegar & Bottom Sheet "Mais"
+- **`apps/web/src/components/layout/app-layout.tsx`:**
+  - **Desktop (`lg:`):** sidebar fixa esquerda preservada 100%.
+  - **Header Mobile Compacto (`lg:hidden`):** exibe marca + título da rota ativa à esquerda e alternador de tema + avatar do usuário (atalho para `/settings`) à direita, removendo o antigo botão hambúrguer e o botão "Nova" concorrente.
+  - **Bottom Navigation Bar Fixa (`lg:hidden`):** 5 posições com suporte a `env(safe-area-inset-bottom)` — **Início** (`/`), **Extrato** (`/transactions`), botão central elevado **`+`** (abre o `TransactionModal` unificado), **Calendário** (`/calendar`) e **Mais** (abre o **Bottom Sheet "Mais"** com grade 2 colunas de ícones coloridos para Cartões & Faturas, Metas, Lista de Desejos, Contas, Recorrências, Categorias e Configurações, além do resumo da conta e botão **Sair** com `ConfirmDialog`).
+  - Espaçamento inferior do `<main>` ajustado (`pb-24 lg:pb-12`) para que nenhum conteúdo fique coberto pela Bottom Bar.
+
+### 10.4 Otimizações Mobile por Tela (Desktop Preservado)
+
+| Tela | Arquivo | Otimizações Mobile (`< lg` / `< md`) |
+|---|---|---|
+| **Dashboard** | `apps/web/src/pages/dashboard-page.tsx` | Oculta título redundante, compacta seletor de mês/filtros e alternador Caixa/Competência full-width; **Hero Card compacto** de Patrimônio; **grade KPI 2×2** (`grid-cols-2`, valores com `formatCurrencyCompact` nos sub-indicadores sem quebras em 360px); alerta de `undefinedPendingCount` em linha enxuta; **abas internas mobile** (**Pendências & Faturas** \| **Gráficos & Análise**) via visibilidade responsiva pura (`hidden lg:grid`), priorizando Próximas Pendências primeiro no mobile e preservando exibição simultânea no Desktop. |
+| **Movimentações (Extrato)** | `apps/web/src/pages/transactions-page.tsx` | Barra superior compacta com `MonthSelector` (ou pill de período ativo) + botão **Filtros** com contador abrindo **Bottom Sheet dedicado de Filtros** (`PeriodFilter`, `DateModeToggle` e 6 `MultiSelect`s); busca compacta + faixa horizontal de chips ativos (`.no-scrollbar`); **faixa horizontal de resumo em 3 colunas** (`Receitas \| Despesas \| Saldo`); **lista contínua estilo extrato bancário** (`divide-y`) com avatares circulares de categoria e **Bottom Sheet de Detalhes & Ações** ao tocar em qualquer lançamento (Confirmar, Editar, Cancelar, Excluir). Tabela Desktop (`md:`) preservada 100%. |
+| **Cartões & Faturas** | `apps/web/src/pages/cards-page.tsx` | Cartões exibidos como **carrossel horizontal estilo Wallet** (`snap-x snap-mandatory no-scrollbar`) no mobile, exibindo imediatamente abaixo as faturas do cartão selecionado e acesso rápido a **Detalhes / Pagar**. Coluna lateral + painel Desktop (`lg:grid-cols-12`) preservados. |
+| **Calendário** | `apps/web/src/pages/calendar-page.tsx` | Resumo mensal compactado em **1 faixa horizontal de 3 métricas** (`Receitas \| Despesas \| Pendências` + indicadores inline de valores a definir e faturas vencendo) no mobile (`sm:hidden`); grade mensal super enxuta (`h-11` por célula com pontos coloridos) mantendo o **Painel do Dia Selecionado** e **"+ Novo Evento neste Dia"** imediatamente acessíveis abaixo. |
+| **Metas** | `apps/web/src/pages/goals-page.tsx` | **Abas internas mobile** (`lg:hidden`) alternando entre **Metas do Mês** e **Longo Prazo**, evitando rolagem longa dupla no celular enquanto o Desktop exibe ambas as seções simultaneamente. |
+| **Lista de Desejos** | `apps/web/src/pages/wishlist-page.tsx` | Banner de **Saldo Livre** compacto com atalho rápido para Metas, pills de meta/teto em grade 2 colunas no mobile, abas de status com rolagem horizontal segura (`.no-scrollbar`) e cards mais densos preservando o semáforo (`GREEN`/`YELLOW`/`RED`), impacto mensal parcelado e ações. |
+
+### 10.5 Validações da Onda 5
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `479.75 kB`, `vendor-charts`: `482.25 kB`, CSS: `58.65 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`55/55` testes verdes**) |
