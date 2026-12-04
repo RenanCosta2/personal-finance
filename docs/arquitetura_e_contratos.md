@@ -105,5 +105,5 @@
 | **1** | **Chat de Banco de Dados** | `prisma/schema.prisma`, `custom_constraints.sql`, `prisma/seed.ts` e `docs/contratos/01_banco_de_dados.md` | Concluído (Auditado) |
 | **2** | **Chat de DevOps (Local)** | Estrutura do monorepo, `docker-compose.yml`, migration inicial consolidada, `.env.example`, scaffolds base e `docs/contratos/02_devops_infra.md` | Concluído (Auditado) |
 | **3** | **Chat de Backend** | API Fastify + TS + Zod + Auth Argon2id/JWT + Domínio Financeiro + OpenAPI + Testes + `docs/contratos/03_backend_api.md` | Concluído (Auditado) |
-| **4** | **Chat de Frontend** | SPA React + TS + Tailwind + shadcn/ui + Telas MVP + Dashboard + Integração API + `docs/contratos/04_frontend_ui.md` | **Próximo** |
-| **5** | **Validação MVP & Fase 2** | QA ponta a ponta, Deploy Cloud (Supabase + API + Front) e ciclo da Fase 2 (Metas, Wishlist, Calendário) | Pendente |
+| **4** | **Chat de Frontend** | SPA React + TS + Tailwind + Design Tokens (Dark/Light) + Telas MVP + Dashboard + `docs/contratos/04_frontend_ui.md` | Concluído (Auditado) |
+| **5** | **Validação MVP, Polimento Visual, Deploy Cloud & Fase 2** | QA ponta a ponta ao vivo, polimento visual personalizado, Deploy Cloud (Supabase + API + Front) e ciclo da Fase 2 (Metas, Wishlist, Calendário) | **Próximo** |

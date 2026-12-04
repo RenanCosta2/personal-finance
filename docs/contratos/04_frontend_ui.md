@@ -1,0 +1,187 @@
+# Contrato Técnico 04 — Frontend SPA & Interface UI/UX (MVP — Fase 1)
+
+> **Documento de Handoff (Frontend MVP)** para o especialista de **Passo 5 (Polimento Visual, QA Ponta a Ponta & Deploy Cloud)**.
+> Implementado integralmente em `apps/web/` consumindo exclusivamente os endpoints oficiais descritos em `docs/contratos/03_backend_api.md`.
+
+---
+
+## 1. Arquitetura do Frontend (`apps/web/src/`)
+
+### 1.1 Árvore de Pastas e Módulos
+
+```text
+apps/web/
+├── index.html                                    # Fonte Inter + script anti-FOUC (tema inicial escuro)
+├── vite.config.ts                                # Vite 7 + React + @tailwindcss/vite + manualChunks
+├── package.json                                  # Dependências React 19, Tailwind v4, TanStack Query v5, Recharts
+└── src/
+    ├── index.css                                 # Design Tokens semânticos (Claro/Escuro) + @theme Tailwind v4
+    ├── main.tsx                                  # Entrypoint React 19 + QueryClientProvider
+    ├── App.tsx                                   # Roteamento SPA (públicas/protegidas) + Theme/Auth/Toaster
+    ├── types/
+    │   └── api.ts                                # Contratos TypeScript estritos (DTOs, Enums, Requests, Errors)
+    ├── lib/
+    │   ├── utils.ts                              # Helper cn() (clsx + tailwind-merge)
+    │   ├── format.ts                             # Centavos BRL sem float, split parcelamento, datas YYYY-MM-DD UTC-safe
+    │   ├── api.ts                                # Cliente HTTP centralizado, Access Token em memória, mutex refresh
+    │   ├── query-keys.ts                         # Chaves TanStack Query + funções de invalidação coordenada
+    │   └── icons.tsx                             # Renderizador dinâmico Lucide (14 ícones seed + paleta visual)
+    ├── contexts/
+    │   ├── theme-context.tsx                     # Alternância Dark/Light (padrão 'dark', chave 'financas:theme')
+    │   └── auth-context.tsx                      # Bootstrap de sessão único, login/register/logout, listener 401
+    ├── hooks/
+    │   └── use-finance-queries.ts                # Hooks useQuery/useMutation para todos os recursos da API
+    ├── components/
+    │   ├── ui/                                   # Primitivos acessíveis sobre Design Tokens CSS
+    │   │   ├── badge.tsx
+    │   │   ├── button.tsx
+    │   │   ├── card.tsx
+    │   │   ├── currency-input.tsx                # Input monetário BRL emitindo centavos inteiros positivos
+    │   │   ├── dialog.tsx                        # Modal portal com backdrop, ESC e bloqueio de scroll
+    │   │   ├── empty-state.tsx                   # EmptyState + ConfirmDialog
+    │   │   ├── input.tsx                         # Label, Input, Textarea, FormField
+    │   │   ├── select.tsx
+    │   │   ├── skeleton.tsx
+    │   │   ├── switch.tsx
+    │   │   ├── table.tsx
+    │   │   └── tabs.tsx
+    │   ├── layout/
+    │   │   ├── app-layout.tsx                    # Sidebar fixa desktop, drawer mobile, CTA global, tema e logout
+    │   │   └── protected-route.tsx               # ProtectedRoute, PublicOnlyRoute e loader de bootstrap
+    │   ├── shared/
+    │   │   ├── month-selector.tsx                # Seletor de mês (< Maio 2026 >) UTC-safe
+    │   │   └── date-mode-toggle.tsx              # Toggle Regime de Caixa (settlement) | Competência (occurred)
+    │   └── transactions/
+    │       ├── transaction-modal.tsx             # Criar/Editar lançamento simples + Idempotency-Key
+    │       ├── installment-modal.tsx             # Compra parcelada com prévia exata em centavos + Idempotency-Key
+    │       └── confirm-transaction-modal.tsx     # Confirmação rápida de pendências (exige valor se null)
+    └── pages/
+        ├── login-page.tsx                        # /login
+        ├── register-page.tsx                     # /register (trata 403 REGISTRATION_DISABLED)
+        ├── dashboard-page.tsx                    # / (KPIs, alerta indefinidos, Recharts, faturas, pendências)
+        ├── transactions-page.tsx                 # /transactions (filtros, paginação, tabela/cards, ações)
+        ├── cards-page.tsx                        # /cards (CRUD cartões + faturas por ano + detalhe + pagar)
+        ├── accounts-page.tsx                     # /accounts (CRUD contas bancárias + cor + arquivar)
+        ├── recurrences-page.tsx                  # /recurrences (CRUD regras + switch ativo + materializar mês)
+        └── categories-page.tsx                   # /categories (agrupadas por tipo, Padrão read-only + CRUD custom)
+```
+
+### 1.2 Bibliotecas Adicionadas em `apps/web`
+
+Além da base pré-instalada (`react@19`, `vite@7`, `tailwindcss@4`, `@tanstack/react-query@5`, `lucide-react`, `recharts`, `zod`), foram instaladas apenas 4 dependências leves e compatíveis com React 19:
+
+| Pacote | Finalidade |
+|---|---|
+| `react-router-dom` | Roteamento SPA declarativo, guards de rota (`ProtectedRoute`/`PublicOnlyRoute`) e query params. |
+| `clsx` | Composição condicional de classes utilitárias. |
+| `tailwind-merge` | Resolução de conflitos de classes Tailwind no helper `cn()`. |
+| `sonner` | Notificações toast acessíveis sincronizadas automaticamente com o tema escuro/claro. |
+
+### 1.3 Design Tokens & Temas (`apps/web/src/index.css`)
+
+Toda a estética **Fintech Minimalista** (superfícies limpas, bordas de 1px, alto contraste e `tabular-nums` em valores/datas) é guiada por variáveis CSS semânticas declaradas em `:root` (tema claro) e `.dark` (tema escuro — padrão inicial):
+
+- **Superfícies:** `--bg`, `--surface`, `--surface-elevated`, `--surface-hover`, `--border`, `--border-strong`
+- **Tipografia:** `--text`, `--text-secondary`, `--text-muted`
+- **Acento:** `--primary`, `--primary-hover`, `--primary-foreground`, `--primary-soft`
+- **Semântica Financeira:** `--income`, `--income-soft`, `--expense`, `--expense-soft`, `--pending`, `--pending-soft`, `--info`, `--info-soft`
+- **Gráficos Recharts:** `--chart-grid`, `--chart-axis`, `--chart-tooltip-bg`, `--chart-tooltip-border`, `--chart-balance`
+
+A preferência visual do usuário é persistida apenas em `localStorage` sob a chave `financas:theme` (`"dark"` | `"light"`), com script inline em `apps/web/index.html` evitando *flash* de tema claro no carregamento.
+
+---
+
+## 2. Mapa de Rotas e Telas do MVP
+
+| Rota | Acesso | Componente | Principais Fluxos e Endpoints Consumidos |
+|---|---|---|---|
+| `/login` | Pública (`PublicOnlyRoute`) | `LoginPage` | Validação Zod (e-mail, senha mín. 8 chars), `POST /auth/login`, alternância de tema e redirecionamento pós-login. |
+| `/register` | Pública (`PublicOnlyRoute`) | `RegisterPage` | Validação Zod, `POST /auth/register`, tela amigável para `403 REGISTRATION_DISABLED`. |
+| `/` | Protegida (`AppLayout`) | `DashboardPage` | Seletor de mês + toggle Caixa/Competência, alerta `undefinedPendingCount`, 4 KPIs, gráficos Recharts (`GET /dashboard/cashflow` e `expensesByCategory`), faturas com atalho para `/cards` e próximas pendências com confirmação rápida (`POST /transactions/:id/confirm`). |
+| `/transactions` | Protegida (`AppLayout`) | `TransactionsPage` | `GET /transactions` com filtros completos (mês, regime, busca com debounce, tipo, status, categoria, conta, cartão, pagamento) e paginação; criação simples (`POST /transactions`), compra parcelada com prévia exata em centavos (`POST /transactions/installments`), editar (`PATCH`), confirmar (`POST /:id/confirm`), cancelar (`POST /:id/cancel`) e excluir parcela individual (`DELETE /transactions/:id`) ou todo o parcelamento (`DELETE /installment-groups/:id`). |
+| `/cards` | Protegida (`AppLayout`) | `CardsPage` | CRUD de cartões (`GET/POST/PATCH/DELETE /credit-cards`), filtro de arquivados, faturas por cartão/ano (`GET /credit-cards/:id/statements?year=YYYY`), modal de detalhes (`GET /statements/:statementId`) e pagamento de fatura (`POST /statements/:statementId/pay`). Suporta deep-link `?cardId=...&statementId=...`. |
+| `/accounts` | Protegida (`AppLayout`) | `AccountsPage` | CRUD de contas (`GET/POST/PATCH/DELETE /accounts`), seletor de cor hex + paleta, arquivar/desarquivar e filtro de arquivadas. |
+| `/recurrences` | Protegida (`AppLayout`) | `RecurrencesPage` | CRUD de regras (`GET/POST/PATCH/DELETE /recurrences`), suporte a valor indefinido/variável, cartão obrigatório em `CREDIT`, frequências (`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`, `CUSTOM`), switch ativar/pausar inline e botão **"Gerar Pendências do Mês"** (`POST /recurrences/materialize`). |
+| `/categories` | Protegida (`AppLayout`) | `CategoriesPage` | Listagem agrupada por `EXPENSE`, `INCOME` e `BOTH`; categorias `isSystem: true` exibem badge `"Padrão"` somente leitura; CRUD completo de categorias customizadas com seletor visual de ícones Lucide e cor hex. |
+
+> **Ação Global:** o shell `AppLayout` disponibiliza o botão **"+ Nova Movimentação"** na sidebar desktop e no cabeçalho mobile, abrindo `TransactionModal` de qualquer rota protegida.
+
+---
+
+## 3. Integração com a API, Autenticação & Segurança
+
+### 3.1 Cliente HTTP e Access Token em Memória (`src/lib/api.ts`)
+- **Base URL:** lida exclusivamente de `import.meta.env.VITE_API_URL` (fallback local `http://localhost:3333/api/v1`).
+- **Armazenamento do JWT:** variável de módulo `accessTokenInMemory` em `src/lib/api.ts` — **nunca** persistido em `localStorage` ou `sessionStorage`.
+- **Cookies `HttpOnly`:** todas as requisições sob `/auth/*` (e chamadas com `includeCredentials: true`) enviam `credentials: 'include'` para envio/recebimento do cookie `refresh_token`.
+- **Tratamento de Erros:** todas as respostas não-2xx são convertidas em `ApiError(status, code, message, details)` lendo o envelope `{ error: { code, message, details } }`, com mensagens amigáveis para `REGISTRATION_DISABLED`, `RATE_LIMITED`, `CONFLICT`, `VALIDATION_ERROR`, `FORBIDDEN` e erros de rede.
+
+### 3.2 Bootstrap Seguro & Mutex Único de Refresh (`POST /auth/refresh`)
+- **Bootstrap (`bootstrapSessionOnce`):** no carregamento da SPA, `AuthProvider` dispara uma única chamada `POST /auth/refresh` (deduplicada em memória inclusive sob `React.StrictMode`, evitando duplo disparo em dev). Enquanto resolve, exibe tela limpa de carregamento; só redireciona para `/login` em caso de `401`.
+- **Mutex de Renovação em `401` (`refreshSessionOnce`):** se múltiplas chamadas autenticadas em paralelo receberem `401`, todas aguardam a **mesma Promise em andamento** (`inFlightRefreshPromise`). Isso garante que nunca sejam disparados dois `POST /auth/refresh` simultâneos com o mesmo cookie, respeitando a rotação de tokens e a detecção de reuso por `familyId` do backend. Em sucesso, todas as requisições aguardando repetem automaticamente com o novo `accessToken`; em falha, a sessão em memória e o cache do TanStack Query são limpos e o usuário é redirecionado para `/login`.
+
+### 3.3 Idempotência Financeira (`Idempotency-Key`)
+- `TransactionModal` (`POST /transactions`) e `InstallmentModal` (`POST /transactions/installments`) geram um UUID via `crypto.randomUUID()` na abertura do formulário e enviam o header `Idempotency-Key`.
+- A chave é **preservada em retries** do mesmo payload (evitando duplicidade em falhas de rede/timeout) e regenerada automaticamente caso o usuário altere campos após um erro de validação (evitando falso `409 CONFLICT`).
+
+### 3.4 Precisão Monetária e Datas Financeiras UTC-Safe (`src/lib/format.ts`)
+- **Centavos Inteiros:** 100% dos valores trafegam como `number | null` em centavos. Exibição usa `Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })` sempre com classe CSS `tabular-nums`.
+- **Entrada Monetária (`CurrencyInput`):** converte entradas pt-BR (`"1.250,50"`, `"150,75"`, `"150"`) para centavos inteiros usando aritmética inteira sobre strings (`reais * 100 + centavos`), sem multiplicação de ponto flutuante.
+- **Valor Indefinido:** quando `amountCents === null`, a UI exibe badge âmbar `"A definir"` e exige preenchimento de valor positivo no modal de confirmação.
+- **Parcelamento:** `calculateInstallmentSplit(totalAmountCents, totalInstallments)` replica exatamente a regra do domínio (`base = Math.floor(total / N)`, `remainder = total % N`, 1ª parcela recebe `base + remainder`).
+- **Datas `"YYYY-MM-DD"`:** formatadas exclusivamente por `split('-')` (`dd/mm/aaaa`) e navegação de meses feita via aritmética de inteiros (`shiftYearMonth`) / `Date.UTC` — **nunca** `new Date("YYYY-MM-DD")` em fuso local.
+
+### 3.5 Invalidação Coordenada do TanStack Query (`src/lib/query-keys.ts`)
+- Mutações em **transações, parcelamentos, recorrências ou pagamento de fatura** invalidam em conjunto `['transactions']`, `['dashboard']` e `['statements']` (mais `['recurrences']` quando aplicável).
+- Mutações em **contas, cartões ou categorias** invalidam suas respectivas chaves e `['dashboard']`.
+
+---
+
+## 4. Resultado das Validações Executadas (Passo 4)
+
+Executadas na raiz do monorepo (`financas_pessoais/`):
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Produção | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos de chunk) |
+| Testes Backend | `npm test` | **Aprovado** (`8` arquivos de teste, **`31/31` testes verdes**) |
+
+### Tamanho do Bundle de Produção (`apps/web/dist/`)
+
+| Arquivo / Chunk | Tamanho Bruto | Gzip |
+|---|---:|---:|
+| `dist/index.html` | `1.72 kB` | `0.72 kB` |
+| `dist/assets/index-*.css` | `35.15 kB` | `6.87 kB` |
+| `dist/assets/vendor-react-*.js` | `43.49 kB` | `15.55 kB` |
+| `dist/assets/vendor-ui-*.js` | `84.57 kB` | `26.19 kB` |
+| `dist/assets/vendor-query-*.js` | `97.84 kB` | `25.59 kB` |
+| `dist/assets/index-*.js` (App) | `344.72 kB` | `96.75 kB` |
+| `dist/assets/vendor-charts-*.js` (`recharts`) | `477.68 kB` | `135.82 kB` |
+
+---
+
+## 5. Instruções de Handoff para o Passo 5 (Polimento Visual, QA Ponta a Ponta & Deploy Cloud)
+
+### 5.1 Onde Personalizar Identidade Visual e Cores
+- **Paleta e Tokens:** editar apenas `apps/web/src/index.css` (`:root` para tema claro e `.dark` para tema escuro). Todos os componentes, bordas, badges e tooltips herdam automaticamente essas variáveis.
+- **Cores dos Gráficos Recharts:** centralizadas no objeto `chartColors` em `apps/web/src/pages/dashboard-page.tsx` (alinhadas aos tokens `--income`, `--expense`, `--chart-balance`, `--chart-grid`, `--chart-axis`).
+- **Fonte:** configurada em `apps/web/index.html` (`Inter`) e `--font-sans` em `apps/web/src/index.css`.
+
+### 5.2 Configuração de Ambiente & Deploy Cloud (Vercel / Cloudflare Pages)
+1. **Variável de Ambiente de Build:**
+   - Definir `VITE_API_URL` apontando para a URL HTTPS pública da API com sufixo `/api/v1` (ex.: `https://api.seudominio.com/api/v1`).
+   - Na API (`apps/api`), configurar `CORS_ORIGIN` com a URL exata do frontend (ex.: `https://app.seudominio.com`).
+   - **Atenção a Cookies Cross-Site em Produção:** como o Refresh Token utiliza cookie `HttpOnly`, se Frontend e API ficarem em domínios *different-site* (ex.: `vercel.app` + `onrender.com`), validar política `SameSite` / domínio compartilhado (subdomínios do mesmo domínio raiz `app.dominio.com` e `api.dominio.com` funcionam nativamente com `SameSite=Lax; Secure`).
+2. **SPA Fallback (`index.html`):**
+   - Configurar rewrite de todas as rotas inexistentes para `/index.html` (`200`), permitindo recarregar diretamente `/transactions`, `/cards`, `/accounts`, `/recurrences` e `/categories`:
+     - **Vercel:** `vercel.json` com `{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }`
+     - **Cloudflare Pages:** suporta SPA fallback automaticamente ou via `_redirects` (`/* /index.html 200`).
+
+### 5.3 Checklist de QA Ponta a Ponta (Testes ao Vivo com API + PostgreSQL)
+- [ ] **Autenticação & Refresh:** criar usuário em `/register` -> recarregar página (`F5`) validando bootstrap único `POST /auth/refresh` -> testar `ALLOW_PUBLIC_REGISTRATION=false` em `/register` (aviso amigável) -> clicar em **Sair** e confirmar redirecionamento para `/login`.
+- [ ] **Temas & Responsividade:** alternar Claro/Escuro na tela de login e dentro do `AppLayout`, validar persistência após `F5`, checar contraste dos gráficos Recharts e testar menu drawer em viewport mobile (`375px`).
+- [ ] **Cadastros Base:** criar conta bancária (arquivar/desarquivar), cartão de crédito (fechamento/vencimento) e categoria customizada; confirmar que categorias `"Padrão"` não exibem botões de edição/exclusão.
+- [ ] **Lançamento Indefinido & Confirmação:** criar despesa `PENDING` com "Valor indefinido" -> conferir banner âmbar no Dashboard e badge `"A definir"` -> clicar em **Confirmar**, preencher valor e validar atualização imediata dos KPIs.
+- [ ] **Compra Parcelada & Fatura:** lançar compra de `R$ 100,00` em `3x` no cartão -> conferir prévia `"1ª parcela de R$ 33,34 + 2x de R$ 33,33"` -> abrir `/cards`, visualizar fatura do mês, clicar em **Marcar Fatura como Paga** -> testar exclusão de parcela única vs. exclusão de todo o parcelamento.
+- [ ] **Recorrências & Regimes:** criar recorrência mensal fixa + variável -> clicar em **Gerar Pendências do Mês** (verificar idempotência ao clicar 2x) -> alternar **Regime de Caixa** vs. **Regime de Competência** no Dashboard e em Movimentações.
