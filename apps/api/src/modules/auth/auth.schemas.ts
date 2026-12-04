@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoDateSchema, signedCentsSchema } from '../../lib/zod.js';
 
 export const registerBodySchema = z
   .object({
@@ -71,7 +72,26 @@ export const changePasswordBodySchema = z
   })
   .strict();
 
+export const updateInitialBalanceBodySchema = z
+  .object({
+    initialBalanceCents: signedCentsSchema.nullable(),
+    initialBalanceOn: isoDateSchema.nullable(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      (data.initialBalanceCents === null && data.initialBalanceOn === null) ||
+      (data.initialBalanceCents !== null && data.initialBalanceOn !== null),
+    {
+      message:
+        'Informe ambos initialBalanceCents e initialBalanceOn, ou ambos como null para remover o saldo inicial.',
+    },
+  );
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type LoginBody = z.infer<typeof loginBodySchema>;
 export type UpdateMeBody = z.infer<typeof updateMeBodySchema>;
 export type ChangePasswordBody = z.infer<typeof changePasswordBodySchema>;
+export type UpdateInitialBalanceBody = z.infer<
+  typeof updateInitialBalanceBodySchema
+>;

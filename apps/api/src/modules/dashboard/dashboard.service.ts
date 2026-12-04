@@ -11,11 +11,14 @@ import {
   formatYearMonth,
   getCurrentUtcMonth,
   getMonthRangeUtc,
+  getTodayUtcIso,
+  parseIsoDateToUtc,
   parseYearMonth,
 } from '../../lib/date.js';
 import {
   toNullableSafeNumberCents,
   toSafeNumberCents,
+  toSignedSafeNumberCents,
 } from '../../lib/money.js';
 import { materializeUserRecurrences } from '../recurrences/recurrences.service.js';
 import type {
@@ -70,6 +73,14 @@ export interface DashboardUpcomingPendingItemDto {
   paymentMethod: PaymentMethod;
 }
 
+export interface DashboardNetWorthDto {
+  initialBalanceCents: number;
+  initialBalanceOn: string;
+  currentBalanceCents: number;
+  periodEndConfirmedBalanceCents: number;
+  periodEndProjectedBalanceCents: number;
+}
+
 export interface DashboardSummaryDto {
   period: {
     month: string;
@@ -88,6 +99,7 @@ export interface DashboardSummaryDto {
     balanceProjectedCents: number;
     undefinedPendingCount: number;
   };
+  netWorth: DashboardNetWorthDto | null;
   expensesByCategory: CategoryBreakdownItemDto[];
   incomesByCategory: CategoryBreakdownItemDto[];
   statements: DashboardStatementItemDto[];
@@ -210,7 +222,7 @@ export async function getDashboardSummary(
     lte: range.to,
   };
 
-  const [transactions, statements] = await Promise.all([
+  const [transactions, statements, userBalance] = await Promise.all([
     prisma.transaction.findMany({
       where: {
         userId,
@@ -249,6 +261,16 @@ export async function getDashboardSummary(
         },
       },
       orderBy: [{ dueOn: 'asc' }],
+    }),
+    prisma.user.findFirst({
+      where: {
+        id: userId,
+        deletedAt: null,
+      },
+      select: {
+        initialBalanceCents: true,
+        initialBalanceOn: true,
+      },
     }),
   ]);
 
@@ -402,6 +424,81 @@ export async function getDashboardSummary(
     };
   });
 
+  let netWorth: DashboardNetWorthDto | null = null;
+  if (
+    userBalance &&
+    userBalance.initialBalanceCents !== null &&
+    userBalance.initialBalanceOn !== null
+  ) {
+    const initialBalanceCents = userBalance.initialBalanceCents;
+    const initialBalanceOn = userBalance.initialBalanceOn;
+    const todayUtcDate = parseIsoDateToUtc(getTodayUtcIso());
+    const periodEndDate = range.to;
+    const maxEndDate =
+      todayUtcDate.getTime() >= periodEndDate.getTime()
+        ? todayUtcDate
+        : periodEndDate;
+
+    let currentConfirmedDelta = 0n;
+    let periodConfirmedDelta = 0n;
+    let periodPendingDelta = 0n;
+
+    if (initialBalanceOn.getTime() <= maxEndDate.getTime()) {
+      const netWorthTxs = await prisma.transaction.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          status: { not: 'CANCELLED' },
+          settlementOn: {
+            gte: initialBalanceOn,
+            lte: maxEndDate,
+          },
+        },
+        select: {
+          type: true,
+          status: true,
+          amountCents: true,
+          settlementOn: true,
+        },
+      });
+
+      const todayMs = todayUtcDate.getTime();
+      const periodEndMs = periodEndDate.getTime();
+
+      for (const ntx of netWorthTxs) {
+        if (ntx.amountCents === null) continue;
+        const signedAmount =
+          ntx.type === 'INCOME' ? ntx.amountCents : -ntx.amountCents;
+        const settleMs = ntx.settlementOn.getTime();
+
+        if (ntx.status === 'CONFIRMED') {
+          if (settleMs <= todayMs) {
+            currentConfirmedDelta += signedAmount;
+          }
+          if (settleMs <= periodEndMs) {
+            periodConfirmedDelta += signedAmount;
+          }
+        } else if (ntx.status === 'PENDING' && settleMs <= periodEndMs) {
+          periodPendingDelta += signedAmount;
+        }
+      }
+    }
+
+    const currentBalance = initialBalanceCents + currentConfirmedDelta;
+    const periodEndConfirmed = initialBalanceCents + periodConfirmedDelta;
+    const periodEndProjected = periodEndConfirmed + periodPendingDelta;
+
+    netWorth = {
+      initialBalanceCents: toSignedSafeNumberCents(initialBalanceCents),
+      initialBalanceOn: formatUtcDateToIso(initialBalanceOn),
+      currentBalanceCents: toSignedSafeNumberCents(currentBalance),
+      periodEndConfirmedBalanceCents:
+        toSignedSafeNumberCents(periodEndConfirmed),
+      periodEndProjectedBalanceCents:
+        toSignedSafeNumberCents(periodEndProjected),
+    };
+  }
+
   return {
     period: {
       month,
@@ -422,6 +519,7 @@ export async function getDashboardSummary(
       balanceProjectedCents: toSafeNumberCents(incomeTotal - expenseTotal),
       undefinedPendingCount,
     },
+    netWorth,
     expensesByCategory: buildCategoryBreakdown(expenseCategories, expenseTotal),
     incomesByCategory: buildCategoryBreakdown(incomeCategories, incomeTotal),
     statements: statementItems,

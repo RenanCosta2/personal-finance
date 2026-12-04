@@ -6,6 +6,7 @@ import {
   changePasswordBodySchema,
   loginBodySchema,
   registerBodySchema,
+  updateInitialBalanceBodySchema,
   updateMeBodySchema,
 } from './auth.schemas.js';
 import {
@@ -19,6 +20,7 @@ import {
   refreshSession,
   registerUser,
   updateAuthenticatedUser,
+  updateInitialBalance,
 } from './auth.service.js';
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
@@ -176,6 +178,27 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const body = parseWithZod(updateMeBodySchema, request.body);
       const user = await updateAuthenticatedUser(
+        request.user.sub,
+        body,
+        extractAuditContext(request),
+      );
+      return reply.status(200).send({ user });
+    },
+  );
+
+  app.put(
+    '/me/initial-balance',
+    {
+      preHandler: [app.authenticate],
+      schema: {
+        tags: ['Auth'],
+        summary: 'Definir ou remover saldo inicial de patrimônio do usuário',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const body = parseWithZod(updateInitialBalanceBodySchema, request.body);
+      const user = await updateInitialBalance(
         request.user.sub,
         body,
         extractAuditContext(request),

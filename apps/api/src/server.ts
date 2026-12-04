@@ -20,6 +20,9 @@ import {
 } from './modules/transactions/transactions.routes.js';
 import { recurrencesRoutes } from './modules/recurrences/recurrences.routes.js';
 import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
+import { goalsRoutes } from './modules/goals/goals.routes.js';
+import { wishlistRoutes } from './modules/wishlist/wishlist.routes.js';
+import { calendarRoutes } from './modules/calendar/calendar.routes.js';
 
 function parseCorsOrigins(rawOrigin: string): string | string[] {
   const origins = rawOrigin
@@ -117,6 +120,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       });
       await api.register(recurrencesRoutes, { prefix: '/recurrences' });
       await api.register(dashboardRoutes, { prefix: '/dashboard' });
+      await api.register(goalsRoutes, { prefix: '/goals' });
+      await api.register(wishlistRoutes, { prefix: '/wishlist' });
+      await api.register(calendarRoutes, { prefix: '/calendar' });
     },
     { prefix: '/api/v1' },
   );

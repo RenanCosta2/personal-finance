@@ -21,6 +21,29 @@ export function toNullableBigIntCents(
   return toBigIntCents(value);
 }
 
+export function toSignedBigIntCents(value: number): bigint {
+  if (
+    !Number.isSafeInteger(value) ||
+    Math.abs(value) > Number.MAX_SAFE_INTEGER
+  ) {
+    throw validationError(
+      'Valor em centavos com sinal deve ser um inteiro seguro.',
+    );
+  }
+
+  return BigInt(value);
+}
+
+export function toNullableSignedBigIntCents(
+  value: number | null | undefined,
+): bigint | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return toSignedBigIntCents(value);
+}
+
 export function toSafeNumberCents(value: bigint): number {
   if (value > MAX_SAFE_CENTS_BIGINT || value < MIN_SAFE_CENTS_BIGINT) {
     throw new AppError(
@@ -41,4 +64,14 @@ export function toNullableSafeNumberCents(
   }
 
   return toSafeNumberCents(value);
+}
+
+export function toSignedSafeNumberCents(value: bigint): number {
+  return toSafeNumberCents(value);
+}
+
+export function toNullableSignedSafeNumberCents(
+  value: bigint | null | undefined,
+): number | null {
+  return toNullableSafeNumberCents(value);
 }

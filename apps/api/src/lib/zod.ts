@@ -22,6 +22,24 @@ export const positiveCentsSchema = z
   .positive('Valor em centavos deve ser maior que zero.')
   .max(Number.MAX_SAFE_INTEGER, 'Valor em centavos excede o limite máximo.');
 
+export const nonNegativeCentsSchema = z
+  .number()
+  .int('Valor em centavos deve ser inteiro.')
+  .min(0, 'Valor em centavos não pode ser negativo.')
+  .max(Number.MAX_SAFE_INTEGER, 'Valor em centavos excede o limite máximo.');
+
+export const signedCentsSchema = z
+  .number()
+  .int('Valor em centavos deve ser inteiro.')
+  .min(
+    Number.MIN_SAFE_INTEGER,
+    'Valor em centavos excede o limite mínimo seguro.',
+  )
+  .max(
+    Number.MAX_SAFE_INTEGER,
+    'Valor em centavos excede o limite máximo seguro.',
+  );
+
 export const booleanQuerySchema = z
   .union([z.boolean(), z.enum(['true', 'false'])])
   .optional()

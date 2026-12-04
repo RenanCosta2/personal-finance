@@ -43,6 +43,18 @@ export async function registerSwaggerPlugin(
         },
         { name: 'Recurrences', description: 'Regras de recorrência' },
         { name: 'Dashboard', description: 'Resumo mensal e fluxo de caixa' },
+        {
+          name: 'Goals',
+          description: 'Metas financeiras mensais e de longo prazo',
+        },
+        {
+          name: 'Wishlist',
+          description: 'Lista de desejos com semáforo de viabilidade',
+        },
+        {
+          name: 'Calendar',
+          description: 'Calendário financeiro unificado',
+        },
       ],
     },
   });

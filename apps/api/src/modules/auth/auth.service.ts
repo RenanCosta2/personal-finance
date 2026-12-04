@@ -10,10 +10,16 @@ import {
   validationError,
 } from '../../lib/errors.js';
 import { createAuditLog, type AuditContext } from '../../lib/audit.js';
+import { formatUtcDateToIso, parseIsoDateToUtc } from '../../lib/date.js';
+import {
+  toNullableSignedBigIntCents,
+  toNullableSignedSafeNumberCents,
+} from '../../lib/money.js';
 import type {
   ChangePasswordBody,
   LoginBody,
   RegisterBody,
+  UpdateInitialBalanceBody,
   UpdateMeBody,
 } from './auth.schemas.js';
 
@@ -25,6 +31,8 @@ export interface UserDto {
   name: string;
   email: string;
   role: UserRole;
+  initialBalanceCents: number | null;
+  initialBalanceOn: string | null;
   createdAt: string;
 }
 
@@ -33,12 +41,29 @@ export interface AuthSessionResult {
   rawRefreshToken: string;
 }
 
-function toUserDto(user: Pick<User, 'id' | 'name' | 'email' | 'role' | 'createdAt'>): UserDto {
+function toUserDto(
+  user: Pick<
+    User,
+    | 'id'
+    | 'name'
+    | 'email'
+    | 'role'
+    | 'initialBalanceCents'
+    | 'initialBalanceOn'
+    | 'createdAt'
+  >,
+): UserDto {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role,
+    initialBalanceCents: toNullableSignedSafeNumberCents(
+      user.initialBalanceCents,
+    ),
+    initialBalanceOn: user.initialBalanceOn
+      ? formatUtcDateToIso(user.initialBalanceOn)
+      : null,
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -362,6 +387,8 @@ export async function getAuthenticatedUser(userId: string): Promise<UserDto> {
       name: true,
       email: true,
       role: true,
+      initialBalanceCents: true,
+      initialBalanceOn: true,
       createdAt: true,
     },
   });
@@ -547,4 +574,67 @@ export async function changeUserPassword(
     user: toUserDto(updatedUser),
     rawRefreshToken,
   };
+}
+
+export async function updateInitialBalance(
+  userId: string,
+  input: UpdateInitialBalanceBody,
+  context: AuditContext,
+): Promise<UserDto> {
+  const user = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      deletedAt: null,
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw unauthorized('Usuário não encontrado ou inativo.');
+  }
+
+  const nextBalanceCents = toNullableSignedBigIntCents(
+    input.initialBalanceCents,
+  );
+  const nextBalanceOn = input.initialBalanceOn
+    ? parseIsoDateToUtc(input.initialBalanceOn)
+    : null;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const record = await tx.user.update({
+      where: { id: user.id },
+      data: {
+        initialBalanceCents: nextBalanceCents,
+        initialBalanceOn: nextBalanceOn,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'UPDATE_INITIAL_BALANCE',
+      oldValues: {
+        initialBalanceCents: toNullableSignedSafeNumberCents(
+          user.initialBalanceCents,
+        ),
+        initialBalanceOn: user.initialBalanceOn
+          ? formatUtcDateToIso(user.initialBalanceOn)
+          : null,
+      },
+      newValues: {
+        initialBalanceCents: toNullableSignedSafeNumberCents(
+          record.initialBalanceCents,
+        ),
+        initialBalanceOn: record.initialBalanceOn
+          ? formatUtcDateToIso(record.initialBalanceOn)
+          : null,
+      },
+      context,
+    });
+
+    return record;
+  });
+
+  return toUserDto(updated);
 }
