@@ -1,10 +1,10 @@
 // ============================================================================
-// Prisma Schema — Plataforma de Finanças Pessoais (MVP — Fase 1)
+// Prisma Schema — Plataforma de Finanças Pessoais (Fase 1 + Fase 2 / Onda 3)
 // Banco de Dados: PostgreSQL 16+ (Docker local / Supabase ou Neon em produção)
 // ============================================================================
 // Nota: Regras de integridade avançadas (CHECK constraints e índices parciais /
-// funcionais case-insensitive) estão definidas em:
-//   prisma/migrations/custom_constraints.sql
+// funcionais case-insensitive) estão versionadas diretamente nos arquivos
+// migration.sql em apps/api/prisma/migrations/.
 // ============================================================================
 
 generator client {
@@ -101,22 +101,56 @@ enum RecurrenceIntervalUnit {
   @@map("recurrence_interval_unit")
 }
 
+enum GoalType {
+  MONTHLY_SAVINGS
+  MONTHLY_SPENDING_CAP
+  LONG_TERM_SAVINGS
+
+  @@map("goal_type")
+}
+
+enum GoalStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+
+  @@map("goal_status")
+}
+
+enum WishlistPriority {
+  LOW
+  MEDIUM
+  HIGH
+
+  @@map("wishlist_priority")
+}
+
+enum WishlistStatus {
+  WANTING
+  PURCHASED
+  DISCARDED
+
+  @@map("wishlist_status")
+}
+
 // ============================================================================
 // 1. Autenticação e Usuários
 // ============================================================================
 
 model User {
-  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name         String    @db.VarChar(120)
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String    @db.VarChar(120)
   /// Unicidade case-insensitive para registros ativos garantida via índice parcial
   /// uq_users_email_active (LOWER(email) WHERE deleted_at IS NULL).
-  email        String    @db.VarChar(255)
-  passwordHash String    @map("password_hash") @db.Text
-  role         UserRole  @default(USER)
-  isActive     Boolean   @default(true) @map("is_active")
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+  email               String    @db.VarChar(255)
+  passwordHash        String    @map("password_hash") @db.Text
+  role                UserRole  @default(USER)
+  isActive            Boolean   @default(true) @map("is_active")
+  initialBalanceCents BigInt?   @map("initial_balance_cents")
+  initialBalanceOn    DateTime? @map("initial_balance_on") @db.Date
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   refreshTokens        RefreshToken[]
   accounts             Account[]
@@ -126,6 +160,8 @@ model User {
   installmentGroups    InstallmentGroup[]
   recurrenceRules      RecurrenceRule[]
   transactions         Transaction[]
+  financialGoals       FinancialGoal[]
+  wishlistItems        WishlistItem[]
   idempotencyKeys      IdempotencyKey[]
   auditLogs            AuditLog[]
 
@@ -222,6 +258,8 @@ model CreditCardStatement {
   @@unique([creditCardId, referenceYear, referenceMonth], map: "uq_credit_card_statements_card_period")
   @@index([userId], map: "idx_credit_card_statements_user_id")
   @@index([userId, status, dueOn], map: "idx_credit_card_statements_user_status_due")
+  @@index([userId, dueOn], map: "idx_credit_card_statements_user_due_on")
+  @@index([userId, closingOn], map: "idx_credit_card_statements_user_closing_on")
   @@map("credit_card_statements")
 }
 
@@ -337,6 +375,7 @@ model Transaction {
   statement        CreditCardStatement? @relation(fields: [statementId], references: [id], onDelete: Restrict)
   installmentGroup InstallmentGroup?    @relation(fields: [installmentGroupId], references: [id], onDelete: Restrict)
   recurrenceRule   RecurrenceRule?      @relation(fields: [recurrenceRuleId], references: [id], onDelete: Restrict)
+  wishlistItems    WishlistItem[]
 
   @@index([userId], map: "idx_transactions_user_id")
   @@index([accountId], map: "idx_transactions_account_id")
@@ -346,7 +385,60 @@ model Transaction {
 }
 
 // ============================================================================
-// 4. Confiabilidade e Auditoria (Idempotência e Logs)
+// 4. Planejamento Financeiro — Fase 2 (Metas e Lista de Desejos)
+// ============================================================================
+
+model FinancialGoal {
+  id                 String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String     @map("user_id") @db.Uuid
+  type               GoalType
+  status             GoalStatus @default(ACTIVE)
+  name               String     @db.VarChar(120)
+  targetAmountCents  BigInt     @map("target_amount_cents")
+  currentAmountCents BigInt     @default(0) @map("current_amount_cents")
+  currency           String     @default("BRL") @db.Char(3)
+  referenceYear      Int?       @map("reference_year") @db.SmallInt
+  referenceMonth     Int?       @map("reference_month") @db.SmallInt
+  targetOn           DateTime?  @map("target_on") @db.Date
+  notes              String?    @db.Text
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId], map: "idx_financial_goals_user_id")
+  @@map("financial_goals")
+}
+
+model WishlistItem {
+  id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                 String           @map("user_id") @db.Uuid
+  name                   String           @db.VarChar(160)
+  priceCents             BigInt           @map("price_cents")
+  plannedInstallments    Int              @default(1) @map("planned_installments") @db.SmallInt
+  currency               String           @default("BRL") @db.Char(3)
+  priority               WishlistPriority @default(MEDIUM)
+  status                 WishlistStatus   @default(WANTING)
+  targetMonth            String?          @map("target_month") @db.Char(7)
+  url                    String?          @db.Text
+  notes                  String?          @db.Text
+  purchasedAt            DateTime?        @map("purchased_at") @db.Timestamptz(6)
+  purchasedTransactionId String?          @map("purchased_transaction_id") @db.Uuid
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt              DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  purchasedTransaction Transaction? @relation(fields: [purchasedTransactionId], references: [id], onDelete: SetNull)
+
+  @@index([userId], map: "idx_wishlist_items_user_id")
+  @@index([purchasedTransactionId], map: "idx_wishlist_items_purchased_tx")
+  @@map("wishlist_items")
+}
+
+// ============================================================================
+// 5. Confiabilidade e Auditoria (Idempotência e Logs)
 // ============================================================================
 
 model IdempotencyKey {
