@@ -131,6 +131,9 @@ export async function cleanupTestUsers(userIds: string[]): Promise<void> {
   await prisma.idempotencyKey.deleteMany({
     where: { userId: { in: userIds } },
   });
+  await prisma.passwordResetToken.deleteMany({
+    where: { userId: { in: userIds } },
+  });
   await prisma.refreshToken.deleteMany({
     where: { userId: { in: userIds } },
   });
