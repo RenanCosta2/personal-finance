@@ -1,0 +1,791 @@
+# Contrato Técnico 03 — Backend API REST (MVP — Fase 1)
+
+> **Documento de Handoff (Contrato Oficial da API)** para o especialista de **Frontend (Passo 4)**.
+> Reflete integralmente os endpoints, payloads, respostas, códigos de erro e invariantes implementados em `apps/api/src/` e validados por testes automatizados.
+
+---
+
+## 1. Visão Geral da API, Segurança e Autenticação no Frontend
+
+### 1.1 URLs Base e Documentação Interativa
+- **URL Base da API (Local):** `http://localhost:3333/api/v1` (configurada no Frontend em `VITE_API_URL`)
+- **Healthcheck (Raiz):** `GET http://localhost:3333/health` (retorna `200 { status: "ok", database: "up", timestamp }`)
+- **Documentação OpenAPI 3.1 (Dev/Test):**
+  - Interface Swagger UI: `http://localhost:3333/docs`
+  - Especificação JSON: `http://localhost:3333/docs/json`
+
+### 1.2 Estratégia de Autenticação no Frontend (Obrigatória)
+1. **Access Token (JWT, vida curta — padrão `15m`):**
+   - Retornado no JSON de `POST /auth/register`, `POST /auth/login` e `POST /auth/refresh`.
+   - **Armazenar exclusivamente em memória** (ex.: estado React/store JS) — **nunca** salvar em `localStorage` ou `sessionStorage`.
+   - Enviar no header `Authorization: Bearer <accessToken>` em todas as rotas autenticadas.
+2. **Refresh Token (opaco, vida longa — padrão `30` dias):**
+   - Enviado automaticamente pela API no cookie **`refresh_token`** com atributos `HttpOnly; SameSite=Lax; Path=/api/v1/auth` (`Secure` ativo em produção).
+   - O JavaScript do browser não acessa esse cookie.
+   - **Regra obrigatória no cliente HTTP (`fetch` / Axios):** todas as chamadas para `/api/v1/auth/*` (especialmente `login`, `register`, `refresh`, `logout`) devem enviar **`credentials: 'include'`** (ou `withCredentials: true`).
+3. **Bootstrap de Sessão e Renovação Automática em `401`:**
+   - Ao abrir/recarregar a SPA, chamar `POST /api/v1/auth/refresh` com `credentials: 'include'`. Se `200`, restaurar `{ user, accessToken }` em memória; se `401`, redirecionar para `/login`.
+   - Em qualquer requisição autenticada que retornar `401 UNAUTHORIZED`, executar **uma única** chamada enfileirada/deduplicada (mutex/promise compartilhada) para `POST /api/v1/auth/refresh`:
+     - **Atenção:** como há **rotação de refresh token + detecção de reuso por `familyId`**, **nunca dispare dois `POST /auth/refresh` paralelos** com o mesmo cookie, pois o segundo seria interpretado como reuso de token roubado e revogaria toda a família da sessão!
+     - Se o refresh renovar com sucesso, repetir a requisição original com o novo `accessToken`. Se falhar (`401`), limpar sessão em memória e redirecionar para `/login`.
+
+### 1.3 Idempotência (`Idempotency-Key`)
+- Os endpoints financeiros `POST /api/v1/transactions` e `POST /api/v1/transactions/installments` aceitam o header opcional `Idempotency-Key` (até 128 caracteres; recomendado `crypto.randomUUID()` gerado ao abrir/submeter o formulário).
+- **Comportamento:**
+  - Mesma chave + mesmo payload dentro de 24h → retorna exatamente o mesmo status HTTP e JSON da primeira execução, sem duplicar lançamentos.
+  - Mesma chave + payload diferente → retorna `409 CONFLICT`.
+
+---
+
+## 2. Envelopes Padronizados de Erro e Paginação
+
+### 2.1 Envelope Único de Erro
+Todos os erros (validação Zod, regras de domínio, autenticação, autorização, conflito, rate limit, rota inexistente ou erro interno) retornam sempre a mesma estrutura:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Erro de validação nos dados enviados.",
+    "details": [
+      {
+        "path": "amountCents",
+        "message": "Valor em centavos deve ser maior que zero.",
+        "code": "too_small"
+      }
+    ]
+  }
+}
+```
+
+**Códigos padronizados (`error.code`) e Status HTTP:**
+
+| Status HTTP | `error.code` | Significado |
+|---|---|---|
+| `400` | `VALIDATION_ERROR` | Payload, query params ou invariantes de domínio inválidos. |
+| `401` | `UNAUTHORIZED` | Token ausente/expirado/inválido, credenciais inválidas ou reuso de refresh token. |
+| `403` | `FORBIDDEN` | Ação proibida (ex.: editar/excluir categoria padrão do sistema). |
+| `403` | `REGISTRATION_DISABLED` | Cadastro público desabilitado (`ALLOW_PUBLIC_REGISTRATION=false`). |
+| `404` | `NOT_FOUND` | Recurso inexistente, removido ou pertencente a outro usuário (anti-IDOR). |
+| `409` | `CONFLICT` | Conflito de unicidade (e-mail, categoria duplicada), estado inválido ou `Idempotency-Key` com payload divergente. |
+| `429` | `RATE_LIMITED` | Limite de requisições por minuto excedido. |
+| `500` | `INTERNAL_ERROR` | Erro inesperado no servidor. |
+
+### 2.2 Envelope de Paginação
+Utilizado em listagens paginadas (`GET /api/v1/transactions`):
+
+```json
+{
+  "data": [],
+  "meta": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 42,
+    "totalPages": 3
+  }
+}
+```
+
+---
+
+## 3. Catálogo Completo de Endpoints (`/api/v1`)
+
+### 3.1 Autenticação (`/api/v1/auth`)
+
+#### `POST /api/v1/auth/register` (Público · Rate limit: 10 req/min)
+Cria conta com Argon2id, grava cookie `HttpOnly` `refresh_token` e retorna `201 Created`.
+
+- **Request JSON:**
+```json
+{
+  "name": "Maria Silva",
+  "email": "maria@exemplo.com",
+  "password": "MinhaSenhaForte#2026"
+}
+```
+- **Response `201 Created`:**
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Maria Silva",
+    "email": "maria@exemplo.com",
+    "role": "USER",
+    "createdAt": "2026-05-01T12:00:00.000Z"
+  },
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+#### `POST /api/v1/auth/login` (Público · Rate limit: 10 req/min)
+Autentica usuário, grava cookie `HttpOnly` `refresh_token` e retorna `200 OK`. Em falha, retorna `401 UNAUTHORIZED` com mensagem genérica (`Credenciais inválidas.`).
+
+- **Request JSON:**
+```json
+{
+  "email": "maria@exemplo.com",
+  "password": "MinhaSenhaForte#2026"
+}
+```
+- **Response `200 OK`:** mesmo formato de `/auth/register`.
+
+#### `POST /api/v1/auth/refresh` (Público · Lê cookie `refresh_token`)
+Rotaciona o refresh token na mesma família e emite novo `accessToken`. Em reuso de token revogado, revoga toda a família, limpa cookie e retorna `401 UNAUTHORIZED`.
+
+- **Request:** sem body (enviar `credentials: 'include'`).
+- **Response `200 OK`:** mesmo formato de `/auth/register`.
+
+#### `POST /api/v1/auth/logout` (Público · Lê cookie `refresh_token`)
+Revoga o refresh token atual e limpa o cookie.
+
+- **Request:** sem body (enviar `credentials: 'include'`).
+- **Response:** `204 No Content`.
+
+#### `GET /api/v1/auth/me` (Autenticado)
+Retorna dados do usuário autenticado (sem `passwordHash`).
+
+- **Response `200 OK`:**
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Maria Silva",
+    "email": "maria@exemplo.com",
+    "role": "USER",
+    "createdAt": "2026-05-01T12:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 3.2 Contas Bancárias (`/api/v1/accounts`) — Autenticado
+
+#### `GET /api/v1/accounts`
+- **Query Params:** `includeArchived` (`boolean`, default `false`).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+      "name": "Conta Principal",
+      "institution": "Nubank",
+      "type": "CHECKING",
+      "color": "#820AD1",
+      "isArchived": false,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/accounts`
+- **Request JSON:**
+```json
+{
+  "name": "Conta Principal",
+  "institution": "Nubank",
+  "type": "CHECKING",
+  "color": "#820AD1"
+}
+```
+- **Response `201 Created`:** `{ "data": { ...AccountDto } }`.
+
+#### `PATCH /api/v1/accounts/:id`
+- **Request JSON (todos os campos opcionais):**
+```json
+{
+  "name": "Nubank PF",
+  "institution": "Nu Pagamentos",
+  "type": "CHECKING",
+  "color": "#820AD1",
+  "isArchived": false
+}
+```
+- **Response `200 OK`:** `{ "data": { ...AccountDto } }`.
+
+#### `DELETE /api/v1/accounts/:id`
+Soft delete da conta.
+- **Response:** `204 No Content`.
+
+---
+
+### 3.3 Cartões de Crédito & Faturas (`/api/v1/credit-cards` e `/api/v1/statements`) — Autenticado
+
+#### `GET /api/v1/credit-cards`
+- **Query Params:** `includeArchived` (`boolean`, default `false`).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "a2c8d3e4-1111-4444-8888-222233334444",
+      "accountId": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+      "name": "Mastercard Black",
+      "lastFourDigits": "9876",
+      "creditLimitCents": 1000000,
+      "closingDay": 10,
+      "dueDay": 17,
+      "isArchived": false,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/credit-cards`
+- **Request JSON:**
+```json
+{
+  "name": "Mastercard Black",
+  "accountId": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+  "lastFourDigits": "9876",
+  "creditLimitCents": 1000000,
+  "closingDay": 10,
+  "dueDay": 17
+}
+```
+- **Response `201 Created`:** `{ "data": { ...CreditCardDto } }`.
+
+#### `PATCH /api/v1/credit-cards/:id`
+- **Request JSON (campos opcionais):** `name`, `accountId`, `lastFourDigits`, `creditLimitCents`, `closingDay`, `dueDay`, `isArchived`.
+- **Response `200 OK`:** `{ "data": { ...CreditCardDto } }`.
+
+#### `DELETE /api/v1/credit-cards/:id`
+Soft delete do cartão.
+- **Response:** `204 No Content`.
+
+#### `GET /api/v1/credit-cards/:id/statements`
+Lista faturas do cartão já totalizando `totalAmountCents` e `itemsCount` de transações ativas não canceladas.
+- **Query Params:** `year` (`integer`, 2000..2100, opcional).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+      "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+      "referenceYear": 2026,
+      "referenceMonth": 5,
+      "closingOn": "2026-05-10",
+      "dueOn": "2026-05-17",
+      "status": "OPEN",
+      "paidAt": null,
+      "totalAmountCents": 133340,
+      "itemsCount": 2,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `GET /api/v1/statements/:statementId`
+Retorna detalhes da fatura, dados resumidos do cartão e a lista de transações vinculadas.
+- **Response `200 OK`:**
+```json
+{
+  "data": {
+    "id": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+    "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+    "referenceYear": 2026,
+    "referenceMonth": 5,
+    "closingOn": "2026-05-10",
+    "dueOn": "2026-05-17",
+    "status": "OPEN",
+    "paidAt": null,
+    "totalAmountCents": 3334,
+    "itemsCount": 1,
+    "creditCard": {
+      "id": "a2c8d3e4-1111-4444-8888-222233334444",
+      "name": "Mastercard Black",
+      "lastFourDigits": "9876"
+    },
+    "transactions": [ /* TransactionDto[] */ ],
+    "createdAt": "2026-05-01T12:00:00.000Z",
+    "updatedAt": "2026-05-01T12:00:00.000Z"
+  }
+}
+```
+
+#### `POST /api/v1/statements/:statementId/pay`
+Marca a fatura como `PAID` com `paidAt` atual e confirma automaticamente transações `PENDING` vinculadas que possuam `amountCents != null`.
+- **Request:** sem body.
+- **Response `200 OK`:** `{ "data": { ...StatementDto } }`.
+
+---
+
+### 3.4 Categorias (`/api/v1/categories`) — Autenticado
+
+#### `GET /api/v1/categories`
+Retorna as categorias padrão do sistema (`isSystem: true`) + categorias customizadas do usuário. Quando `type` é `EXPENSE` ou `INCOME`, inclui automaticamente categorias `BOTH` (ex.: `"Outros"`).
+- **Query Params:** `type` (`EXPENSE | INCOME`, opcional).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "c1111111-2222-3333-4444-555555555555",
+      "name": "Alimentação",
+      "type": "EXPENSE",
+      "icon": "utensils",
+      "color": "#F97316",
+      "isSystem": true,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/categories`
+Cria categoria customizada (`isSystem: false`). Nome duplicado (case-insensitive) retorna `409 CONFLICT`.
+- **Request JSON:**
+```json
+{
+  "name": "Pets",
+  "type": "EXPENSE",
+  "icon": "paw-print",
+  "color": "#10B981"
+}
+```
+- **Response `201 Created`:** `{ "data": { ...CategoryDto } }`.
+
+#### `PATCH /api/v1/categories/:id`
+Edita categoria customizada. Categorias do sistema retornam `403 FORBIDDEN`.
+- **Request JSON (opcionais):** `name`, `type`, `icon`, `color`.
+- **Response `200 OK`:** `{ "data": { ...CategoryDto } }`.
+
+#### `DELETE /api/v1/categories/:id`
+Soft delete de categoria customizada. Categorias do sistema retornam `403 FORBIDDEN`.
+- **Response:** `204 No Content`.
+
+---
+
+### 3.5 Transações & Parcelamentos (`/api/v1/transactions` e `/api/v1/installment-groups`) — Autenticado
+
+#### `GET /api/v1/transactions`
+Lista transações paginadas. Quando `month` ou `to` é informado, materializa automaticamente e de forma idempotente as recorrências ativas até o fim do período (limitado a +12 meses).
+
+- **Query Params:**
+  - `month`: `YYYY-MM` (opcional; tem precedência sobre `from`/`to`)
+  - `from`, `to`: `YYYY-MM-DD` (opcionais)
+  - `dateMode`: `settlement` (default — **Regime de Caixa**) | `occurred` (**Regime de Competência**)
+  - `type`: `INCOME | EXPENSE`
+  - `status`: `PENDING | CONFIRMED | CANCELLED`
+  - `categoryId`, `accountId`, `creditCardId`, `statementId`: UUID
+  - `paymentMethod`: `PaymentMethod`
+  - `search`: texto livre (busca case-insensitive em `description` e `notes`)
+  - `page` (default `1`), `pageSize` (default `20`, máx. `100`)
+
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "9f1e2d3c-4b5a-6789-abcd-ef0123456789",
+      "type": "EXPENSE",
+      "status": "CONFIRMED",
+      "amountCents": 15075,
+      "currency": "BRL",
+      "description": "Supermercado",
+      "notes": "Compras da semana",
+      "occurredOn": "2026-05-05",
+      "settlementOn": "2026-05-05",
+      "paymentMethod": "PIX",
+      "categoryId": "c1111111-2222-3333-4444-555555555555",
+      "accountId": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+      "creditCardId": null,
+      "statementId": null,
+      "installmentGroupId": null,
+      "installmentNumber": null,
+      "totalInstallments": null,
+      "recurrenceRuleId": null,
+      "recurrenceOccurrenceOn": null,
+      "category": {
+        "id": "c1111111-2222-3333-4444-555555555555",
+        "name": "Alimentação",
+        "type": "EXPENSE",
+        "icon": "utensils",
+        "color": "#F97316",
+        "isSystem": true
+      },
+      "account": {
+        "id": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+        "name": "Conta Principal",
+        "type": "CHECKING",
+        "color": "#820AD1"
+      },
+      "creditCard": null,
+      "createdAt": "2026-05-05T14:20:00.000Z",
+      "updatedAt": "2026-05-05T14:20:00.000Z"
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+
+#### `GET /api/v1/transactions/:id`
+- **Response `200 OK`:** `{ "data": { ...TransactionDto } }`.
+
+#### `POST /api/v1/transactions` (Suporta header `Idempotency-Key`)
+Cria transação simples (à vista, confirmada ou pendente — inclusive `PENDING` com `amountCents: null`). Se `paymentMethod === "CREDIT"`, exige `creditCardId`, resolve/faz upsert da fatura correspondente e define `statementId` + `settlementOn = statement.dueOn`.
+
+- **Request JSON:**
+```json
+{
+  "type": "EXPENSE",
+  "status": "PENDING",
+  "amountCents": null,
+  "description": "Conta de Energia",
+  "notes": "Aguardando fechamento do mês",
+  "occurredOn": "2026-05-15",
+  "settlementOn": "2026-05-20",
+  "paymentMethod": "BOLETO",
+  "categoryId": "c1111111-2222-3333-4444-555555555555",
+  "accountId": "b1a7a8f2-4a8e-4e92-8e4f-7b25f1f0c111",
+  "creditCardId": null
+}
+```
+- **Response `201 Created`:** `{ "data": { ...TransactionDto } }`.
+
+#### `POST /api/v1/transactions/installments` (Suporta header `Idempotency-Key`)
+Cria compra parcelada no cartão de crédito em uma única transação atômica (`InstallmentGroup` + N `CreditCardStatement`s + N `Transaction`s). O resto da divisão inteira vai para a 1ª parcela.
+
+- **Request JSON:**
+```json
+{
+  "description": "Monitor 4K",
+  "totalAmountCents": 10000,
+  "totalInstallments": 3,
+  "purchaseOn": "2026-05-05",
+  "categoryId": "c1111111-2222-3333-4444-555555555555",
+  "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+  "notes": "Loja online",
+  "status": "CONFIRMED"
+}
+```
+- **Response `201 Created`:**
+```json
+{
+  "data": {
+    "installmentGroup": {
+      "id": "e1111111-2222-3333-4444-555555555555",
+      "description": "Monitor 4K",
+      "totalAmountCents": 10000,
+      "totalInstallments": 3,
+      "currency": "BRL",
+      "purchaseOn": "2026-05-05",
+      "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+      "createdAt": "2026-05-05T14:20:00.000Z",
+      "updatedAt": "2026-05-05T14:20:00.000Z"
+    },
+    "transactions": [ /* 3 TransactionDto com amountCents: 3334, 3333, 3333 */ ]
+  }
+}
+```
+
+#### `PATCH /api/v1/transactions/:id`
+Atualiza campos permitidos (`type`, `status`, `amountCents`, `description`, `notes`, `occurredOn`, `settlementOn`, `paymentMethod`, `categoryId`, `accountId`, `creditCardId`).
+- **Response `200 OK`:** `{ "data": { ...TransactionDto } }`.
+
+#### `POST /api/v1/transactions/:id/confirm`
+Confirma transação `PENDING`. Se a transação estiver com `amountCents: null`, **exige** `amountCents > 0` no body (senão retorna `400 VALIDATION_ERROR`).
+- **Request JSON (campos opcionais):**
+```json
+{
+  "amountCents": 18450,
+  "settlementOn": "2026-05-20"
+}
+```
+- **Response `200 OK`:** `{ "data": { ...TransactionDto } }`.
+
+#### `POST /api/v1/transactions/:id/cancel`
+Marca transação como `CANCELLED`.
+- **Response `200 OK`:** `{ "data": { ...TransactionDto } }`.
+
+#### `DELETE /api/v1/transactions/:id`
+Soft delete da transação.
+- **Response:** `204 No Content`.
+
+#### `DELETE /api/v1/installment-groups/:id`
+Soft delete atômico de todas as parcelas ativas pertencentes ao `InstallmentGroup`.
+- **Response:** `204 No Content`.
+
+---
+
+### 3.6 Regras de Recorrência (`/api/v1/recurrences`) — Autenticado
+
+#### `GET /api/v1/recurrences`
+- **Query Params:** `includeInactive` (`boolean`, default `false`).
+- **Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "id": "d1111111-2222-3333-4444-555555555555",
+      "type": "EXPENSE",
+      "description": "Aluguel",
+      "defaultAmountCents": 200000,
+      "isAmountUndefined": false,
+      "currency": "BRL",
+      "categoryId": "c1111111-2222-3333-4444-555555555555",
+      "accountId": null,
+      "creditCardId": null,
+      "paymentMethod": "PIX",
+      "frequency": "MONTHLY",
+      "intervalValue": 1,
+      "intervalUnit": null,
+      "startOn": "2026-05-05",
+      "endOn": null,
+      "dayOfMonth": 5,
+      "isActive": true,
+      "category": { /* CategorySummaryDto */ },
+      "account": null,
+      "creditCard": null,
+      "createdAt": "2026-05-01T12:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/recurrences`
+- **Request JSON:**
+```json
+{
+  "type": "EXPENSE",
+  "description": "Energia Elétrica",
+  "defaultAmountCents": null,
+  "isAmountUndefined": true,
+  "categoryId": "c1111111-2222-3333-4444-555555555555",
+  "accountId": null,
+  "creditCardId": null,
+  "paymentMethod": "BOLETO",
+  "frequency": "MONTHLY",
+  "intervalValue": 1,
+  "intervalUnit": null,
+  "startOn": "2026-05-15",
+  "endOn": null,
+  "dayOfMonth": 15,
+  "isActive": true
+}
+```
+- **Regras:**
+  - `isAmountUndefined: true` exige `defaultAmountCents: null`; `isAmountUndefined: false` exige `defaultAmountCents > 0`.
+  - `frequency: "CUSTOM"` exige `intervalUnit` (`DAY | WEEK | MONTH | YEAR`).
+  - `paymentMethod: "CREDIT"` exige `creditCardId`.
+- **Response `201 Created`:** `{ "data": { ...RecurrenceRuleDto } }`.
+
+#### `PATCH /api/v1/recurrences/:id`
+Atualiza campos da regra (mesmas validações).
+- **Response `200 OK`:** `{ "data": { ...RecurrenceRuleDto } }`.
+
+#### `DELETE /api/v1/recurrences/:id`
+Soft delete da regra (`deletedAt` + `isActive = false`), preservando transações já materializadas.
+- **Response:** `204 No Content`.
+
+#### `POST /api/v1/recurrences/materialize`
+Materializa ocorrências `PENDING` de forma idempotente até a data `until` (default: fim do mês UTC atual; máximo: +12 meses).
+- **Request JSON (opcional):**
+```json
+{
+  "until": "2026-05-31"
+}
+```
+- **Response `200 OK`:**
+```json
+{
+  "data": {
+    "until": "2026-05-31",
+    "createdCount": 2,
+    "skippedCount": 0
+  }
+}
+```
+
+---
+
+### 3.7 Dashboard Mensal (`/api/v1/dashboard`) — Autenticado
+
+#### `GET /api/v1/dashboard/summary`
+Materializa recorrências até o fim do mês solicitado e agrega receitas, despesas, saldo confirmado/projetado, pendências indefinidas, categorias, faturas com vencimento no mês e próximas pendências.
+
+- **Query Params:**
+  - `month`: `YYYY-MM` (default: mês UTC atual)
+  - `dateMode`: `settlement` (default — **Regime de Caixa**) | `occurred` (**Regime de Competência**)
+
+- **Response `200 OK`:**
+```json
+{
+  "period": {
+    "month": "2026-05",
+    "from": "2026-05-01",
+    "to": "2026-05-31",
+    "dateMode": "settlement"
+  },
+  "totals": {
+    "incomeConfirmedCents": 500000,
+    "incomePendingCents": 0,
+    "incomeTotalCents": 500000,
+    "expenseConfirmedCents": 0,
+    "expensePendingCents": 200000,
+    "expenseTotalCents": 200000,
+    "balanceConfirmedCents": 500000,
+    "balanceProjectedCents": 300000,
+    "undefinedPendingCount": 1
+  },
+  "expensesByCategory": [
+    {
+      "categoryId": "c2222222-2222-3333-4444-555555555555",
+      "name": "Moradia",
+      "color": "#6366F1",
+      "icon": "home",
+      "totalCents": 200000,
+      "percentage": 100,
+      "count": 1
+    }
+  ],
+  "incomesByCategory": [
+    {
+      "categoryId": "c3333333-2222-3333-4444-555555555555",
+      "name": "Salário",
+      "color": "#10B981",
+      "icon": "briefcase",
+      "totalCents": 500000,
+      "percentage": 100,
+      "count": 1
+    }
+  ],
+  "statements": [
+    {
+      "statementId": "f4c0c200-1111-4444-9999-aaaaaaaaaaaa",
+      "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+      "cardName": "Visa Infinite",
+      "status": "OPEN",
+      "closingOn": "2026-05-10",
+      "dueOn": "2026-05-17",
+      "totalAmountCents": 100000,
+      "itemsCount": 1
+    }
+  ],
+  "upcomingPending": [
+    {
+      "id": "9f1e2d3c-4b5a-6789-abcd-ef0123456789",
+      "description": "Aluguel",
+      "type": "EXPENSE",
+      "amountCents": 200000,
+      "settlementOn": "2026-05-05",
+      "category": {
+        "id": "c2222222-2222-3333-4444-555555555555",
+        "name": "Moradia",
+        "color": "#6366F1",
+        "icon": "home"
+      },
+      "paymentMethod": "PIX"
+    }
+  ]
+}
+```
+
+#### `GET /api/v1/dashboard/cashflow`
+Retorna série mensal ordenada cronologicamente para gráficos de evolução (Recharts).
+
+- **Query Params:**
+  - `months`: inteiro `1..24` (default `6`)
+  - `endMonth`: `YYYY-MM` (default: mês UTC atual)
+  - `dateMode`: `settlement` (default) | `occurred`
+
+- **Response `200 OK`:**
+```json
+{
+  "dateMode": "settlement",
+  "series": [
+    {
+      "month": "2026-01",
+      "incomeConfirmedCents": 0,
+      "incomePendingCents": 0,
+      "expenseConfirmedCents": 0,
+      "expensePendingCents": 0,
+      "balanceProjectedCents": 0
+    },
+    {
+      "month": "2026-05",
+      "incomeConfirmedCents": 500000,
+      "incomePendingCents": 0,
+      "expenseConfirmedCents": 0,
+      "expensePendingCents": 200000,
+      "balanceProjectedCents": 300000
+    }
+  ]
+}
+```
+
+---
+
+## 4. Dicionário de Enums e Regras de Formatação (Frontend)
+
+### 4.1 Enums Exatos Aceitos e Retornados em JSON
+
+| Enum | Valores Literais |
+|---|---|
+| `UserRole` | `USER`, `ADMIN` |
+| `AccountType` | `CHECKING`, `SAVINGS`, `DIGITAL_WALLET`, `CASH`, `INVESTMENT`, `OTHER` |
+| `CategoryType` | `INCOME`, `EXPENSE`, `BOTH` |
+| `TransactionType` | `INCOME`, `EXPENSE` |
+| `TransactionStatus` | `PENDING`, `CONFIRMED`, `CANCELLED` |
+| `PaymentMethod` | `PIX`, `DEBIT`, `CREDIT`, `CASH`, `BOLETO`, `BANK_TRANSFER`, `OTHER` |
+| `StatementStatus` | `OPEN`, `CLOSED`, `PAID` |
+| `RecurrenceFrequency` | `DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`, `CUSTOM` |
+| `RecurrenceIntervalUnit` | `DAY`, `WEEK`, `MONTH`, `YEAR` |
+| `DateMode` | `settlement` (Regime de Caixa), `occurred` (Regime de Competência) |
+
+### 4.2 Formatação de Moeda (Centavos inteiros)
+- Todos os valores monetários trafegam como **inteiros em centavos** (`number` ou `null`). Ex.: `15075` = `R$ 150,75`.
+- **Exibição no Frontend:** `new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100)`.
+- **Entrada no formulário:** converter string monetária para centavos inteiros com `Math.round(parsedFloat * 100)` ou parsing de dígitos (sempre enviar inteiro positivo para a API).
+- Quando `amountCents === null` (transação `PENDING` indefinida), exibir badge `"A definir"` / `"Valor pendente"` e abrir ação de confirmação exigindo preenchimento do valor.
+
+### 4.3 Formatação de Datas Financeiras (`"YYYY-MM-DD"`)
+- **Nunca** fazer `new Date("2026-05-05")` para formatar em fuso local no browser (no Brasil UTC-3, isso exibe `04/05/2026`!).
+- **Regra obrigatória no Frontend:** formatar `"YYYY-MM-DD"` fazendo `split('-')` (`const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`;`) ou usando `Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' })`.
+- Campos de timestamp (`createdAt`, `updatedAt`, `paidAt`) são ISO-8601 UTC (`2026-05-05T14:20:00.000Z`) e podem ser exibidos no fuso local do usuário.
+
+---
+
+## 5. Resultado das Validações Executadas (Passo 3)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários (Domínio Puro) | `npm test` | **23/23 aprovados** (`installments`, `statements`, `recurrences`, `date-money`) |
+| Testes de Integração (PostgreSQL real) | `npm test` | **8/8 aprovados** (`auth` + reuso de refresh, `multi-tenant` anti-IDOR, `transactions/installments/statements/idempotency`, `recurrences/dashboard` Caixa vs Competência) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 6. Instruções de Handoff para o Chat de Frontend (Passo 4)
+
+1. **Não alterar `apps/api/`** — todos os contratos REST e regras financeiras estão completos e validados.
+2. **Criar cliente HTTP centralizado** em `apps/web/src/lib/api.ts`:
+   - Base URL via `import.meta.env.VITE_API_URL` (`http://localhost:3333/api/v1`).
+   - Anexar `Authorization: Bearer <token>` em memória.
+   - Enviar `credentials: 'include'` nas chamadas de autenticação (`/auth/*`).
+   - Implementar *interceptor* de `401` com fila/mutex de refresh único (`POST /auth/refresh`) para evitar colisão de rotação de refresh token.
+   - Anexar `Idempotency-Key: crypto.randomUUID()` nos formulários de criação de transação e parcelamento.
+3. **Invalidar caches do TanStack Query de forma coordenada:**
+   - Após criar/editar/confirmar/cancelar/deletar transação, parcelamento, recorrência ou pagar fatura, invalidar queries `['transactions']`, `['dashboard']` e `['statements']`.
+4. **Telas MVP recomendadas no Passo 4:**
+   - Autenticação (`/login`, `/register` tratando `403 REGISTRATION_DISABLED`).
+   - Dashboard Mensal (seletor de mês + toggle **Regime de Caixa / Competência**, cards de resumo, alerta de `undefinedPendingCount`, gráficos por categoria e fluxo de caixa Recharts, resumo de faturas e lista de próximas pendências com confirmação rápida).
+   - Movimentações (filtros completos, paginação, modal de transação simples, modal de parcelamento no cartão, confirmação rápida de pendentes indefinidas e exclusão de parcela/grupo).
+   - Cadastros: Contas Bancárias, Cartões de Crédito & Faturas (com detalhe e botão "Pagar Fatura"), Categorias (respeitando `isSystem: true` como somente leitura) e Recorrências.
