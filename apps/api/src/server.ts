@@ -39,6 +39,7 @@ function parseCorsOrigins(rawOrigin: string): string | string[] {
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({
+    trustProxy: env.TRUST_PROXY,
     logger:
       env.NODE_ENV === 'test'
         ? false
@@ -50,6 +51,8 @@ export async function buildServer(): Promise<FastifyInstance> {
                 'req.headers.cookie',
                 '*.password',
                 '*.passwordHash',
+                '*.newPassword',
+                '*.currentPassword',
                 '*.token',
                 '*.accessToken',
                 '*.refreshToken',

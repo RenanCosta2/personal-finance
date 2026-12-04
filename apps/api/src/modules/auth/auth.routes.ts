@@ -4,21 +4,25 @@ import { parseWithZod } from '../../lib/zod.js';
 import { authRateLimitConfig } from '../../plugins/rate-limit.js';
 import {
   changePasswordBodySchema,
+  forgotPasswordBodySchema,
   loginBodySchema,
   registerBodySchema,
+  resetPasswordBodySchema,
   updateInitialBalanceBodySchema,
   updateMeBodySchema,
 } from './auth.schemas.js';
 import {
   changeUserPassword,
   getAuthenticatedUser,
+  getRefreshClearCookieOptions,
   getRefreshCookieOptions,
   loginUser,
   logoutSession,
   REFRESH_TOKEN_COOKIE_NAME,
-  REFRESH_TOKEN_COOKIE_PATH,
   refreshSession,
   registerUser,
+  requestPasswordReset,
+  resetUserPassword,
   updateAuthenticatedUser,
   updateInitialBalance,
 } from './auth.service.js';
@@ -119,9 +123,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           accessToken,
         });
       } catch (error) {
-        reply.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
-          path: REFRESH_TOKEN_COOKIE_PATH,
-        });
+        reply.clearCookie(
+          REFRESH_TOKEN_COOKIE_NAME,
+          getRefreshClearCookieOptions(),
+        );
         throw error;
       }
     },
@@ -141,11 +146,62 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       await logoutSession(rawCookie, context);
 
-      reply.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
-        path: REFRESH_TOKEN_COOKIE_PATH,
-      });
+      reply.clearCookie(
+        REFRESH_TOKEN_COOKIE_NAME,
+        getRefreshClearCookieOptions(),
+      );
 
       return reply.status(204).send();
+    },
+  );
+
+  app.post(
+    '/forgot-password',
+    {
+      config: { rateLimit: authRateLimitConfig },
+      schema: {
+        tags: ['Auth'],
+        summary: 'Solicitar link de redefinição de senha por e-mail',
+      },
+    },
+    async (request, reply) => {
+      const body = parseWithZod(forgotPasswordBodySchema, request.body);
+      const context = extractAuditContext(request);
+
+      await requestPasswordReset(body, context, (err, msg) => {
+        request.log.error({ err }, msg);
+      });
+
+      return reply.status(200).send({
+        message:
+          'Se o e-mail estiver cadastrado, enviaremos um link para redefinição de senha.',
+      });
+    },
+  );
+
+  app.post(
+    '/reset-password',
+    {
+      config: { rateLimit: authRateLimitConfig },
+      schema: {
+        tags: ['Auth'],
+        summary: 'Redefinir senha usando token único recebido por e-mail',
+      },
+    },
+    async (request, reply) => {
+      const body = parseWithZod(resetPasswordBodySchema, request.body);
+      const context = extractAuditContext(request);
+
+      await resetUserPassword(body, context);
+
+      reply.clearCookie(
+        REFRESH_TOKEN_COOKIE_NAME,
+        getRefreshClearCookieOptions(),
+      );
+
+      return reply.status(200).send({
+        message: 'Senha redefinida com sucesso. Faça login com sua nova senha.',
+      });
     },
   );
 

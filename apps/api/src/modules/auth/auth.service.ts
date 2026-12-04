@@ -11,14 +11,17 @@ import {
 } from '../../lib/errors.js';
 import { createAuditLog, type AuditContext } from '../../lib/audit.js';
 import { formatUtcDateToIso, parseIsoDateToUtc } from '../../lib/date.js';
+import { sendPasswordResetEmail } from '../../lib/email.js';
 import {
   toNullableSignedBigIntCents,
   toNullableSignedSafeNumberCents,
 } from '../../lib/money.js';
 import type {
   ChangePasswordBody,
+  ForgotPasswordBody,
   LoginBody,
   RegisterBody,
+  ResetPasswordBody,
   UpdateInitialBalanceBody,
   UpdateMeBody,
 } from './auth.schemas.js';
@@ -85,10 +88,18 @@ function getRefreshTokenExpiresAt(): Date {
 export function getRefreshCookieOptions() {
   return {
     httpOnly: true,
-    sameSite: 'lax' as const,
-    secure: env.NODE_ENV === 'production',
+    sameSite: env.COOKIE_SAME_SITE,
+    secure: env.NODE_ENV === 'production' || env.COOKIE_SAME_SITE === 'none',
     path: REFRESH_TOKEN_COOKIE_PATH,
     maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60,
+  };
+}
+
+export function getRefreshClearCookieOptions() {
+  return {
+    path: REFRESH_TOKEN_COOKIE_PATH,
+    sameSite: env.COOKIE_SAME_SITE,
+    secure: env.NODE_ENV === 'production' || env.COOKIE_SAME_SITE === 'none',
   };
 }
 
@@ -637,4 +648,160 @@ export async function updateInitialBalance(
   });
 
   return toUserDto(updated);
+}
+
+const INVALID_RESET_TOKEN_MESSAGE =
+  'Link de recuperação inválido ou expirado. Solicite um novo link.';
+
+export async function requestPasswordReset(
+  input: ForgotPasswordBody,
+  context: AuditContext,
+  logError?: (err: unknown, message: string) => void,
+): Promise<void> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  const user = await prisma.user.findFirst({
+    where: {
+      email: normalizedEmail,
+      deletedAt: null,
+      isActive: true,
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+    },
+  });
+
+  if (!user) {
+    return;
+  }
+
+  const rawToken = randomBytes(32).toString('hex');
+  const tokenHash = hashRefreshToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + env.PASSWORD_RESET_TTL_MINUTES * 60 * 1000,
+  );
+
+  await prisma.$transaction(async (tx) => {
+    await tx.passwordResetToken.updateMany({
+      where: {
+        userId: user.id,
+        usedAt: null,
+      },
+      data: {
+        usedAt: now,
+      },
+    });
+
+    await tx.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: user.id,
+      entityType: 'USER',
+      entityId: user.id,
+      action: 'PASSWORD_RESET_REQUESTED',
+      newValues: {
+        expiresAt: expiresAt.toISOString(),
+      },
+      context,
+    });
+  });
+
+  const baseWebUrl = env.APP_WEB_URL.replace(/\/+$/, '');
+  const resetUrl = `${baseWebUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+  try {
+    await sendPasswordResetEmail({
+      to: user.email,
+      name: user.name,
+      resetUrl,
+      ttlMinutes: env.PASSWORD_RESET_TTL_MINUTES,
+    });
+  } catch (error) {
+    if (logError) {
+      logError(error, 'Falha ao enviar e-mail de redefinição de senha');
+    }
+  }
+}
+
+export async function resetUserPassword(
+  input: ResetPasswordBody,
+  context: AuditContext,
+): Promise<void> {
+  const tokenHash = hashRefreshToken(input.token);
+  const now = new Date();
+
+  const stored = await prisma.passwordResetToken.findUnique({
+    where: { tokenHash },
+    include: { user: true },
+  });
+
+  if (
+    !stored ||
+    stored.usedAt !== null ||
+    stored.expiresAt <= now ||
+    stored.user.deletedAt !== null ||
+    !stored.user.isActive
+  ) {
+    throw validationError(INVALID_RESET_TOKEN_MESSAGE);
+  }
+
+  const newPasswordHash = await argon2.hash(input.newPassword, {
+    type: argon2.argon2id,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    const consumed = await tx.passwordResetToken.updateMany({
+      where: {
+        id: stored.id,
+        usedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: {
+        usedAt: now,
+      },
+    });
+
+    if (consumed.count !== 1) {
+      throw validationError(INVALID_RESET_TOKEN_MESSAGE);
+    }
+
+    await tx.user.update({
+      where: { id: stored.userId },
+      data: {
+        passwordHash: newPasswordHash,
+      },
+    });
+
+    await tx.refreshToken.updateMany({
+      where: {
+        userId: stored.userId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    await createAuditLog(tx, {
+      userId: stored.userId,
+      entityType: 'USER',
+      entityId: stored.userId,
+      action: 'PASSWORD_RESET_COMPLETED',
+      newValues: {
+        tokenId: stored.id,
+      },
+      context,
+    });
+  });
 }

@@ -88,6 +88,31 @@ export const updateInitialBalanceBodySchema = z
     },
   );
 
+export const forgotPasswordBodySchema = z
+  .object({
+    email: z
+      .string()
+      .trim()
+      .email('E-mail inválido.')
+      .max(255, 'E-mail deve ter no máximo 255 caracteres.')
+      .transform((v) => v.toLowerCase()),
+  })
+  .strict();
+
+export const resetPasswordBodySchema = z
+  .object({
+    token: z
+      .string()
+      .trim()
+      .min(32, 'Link de recuperação inválido ou expirado. Solicite um novo link.')
+      .max(256, 'Link de recuperação inválido ou expirado. Solicite um novo link.'),
+    newPassword: z
+      .string()
+      .min(8, 'Nova senha deve ter no mínimo 8 caracteres.')
+      .max(128, 'Nova senha deve ter no máximo 128 caracteres.'),
+  })
+  .strict();
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type LoginBody = z.infer<typeof loginBodySchema>;
 export type UpdateMeBody = z.infer<typeof updateMeBodySchema>;
@@ -95,3 +120,5 @@ export type ChangePasswordBody = z.infer<typeof changePasswordBodySchema>;
 export type UpdateInitialBalanceBody = z.infer<
   typeof updateInitialBalanceBodySchema
 >;
+export type ForgotPasswordBody = z.infer<typeof forgotPasswordBodySchema>;
+export type ResetPasswordBody = z.infer<typeof resetPasswordBodySchema>;
