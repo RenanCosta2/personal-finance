@@ -17,8 +17,11 @@ import {
 } from '@/lib/api';
 import type {
   AuthResponse,
+  ChangePasswordRequest,
   LoginRequest,
   RegisterRequest,
+  UpdateProfileRequest,
+  UpdateProfileResponse,
   UserDto,
 } from '@/types/api';
 
@@ -29,6 +32,8 @@ interface AuthContextValue {
   login: (payload: LoginRequest) => Promise<UserDto>;
   register: (payload: RegisterRequest) => Promise<UserDto>;
   logout: () => Promise<void>;
+  updateProfile: (payload: UpdateProfileRequest) => Promise<UserDto>;
+  changePassword: (payload: ChangePasswordRequest) => Promise<UserDto>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -118,6 +123,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
+  const updateProfile = useCallback(
+    async (payload: UpdateProfileRequest): Promise<UserDto> => {
+      const response = await apiRequest<UpdateProfileResponse>('/auth/me', {
+        method: 'PATCH',
+        body: payload,
+      });
+      setUser(response.user);
+      return response.user;
+    },
+    [],
+  );
+
+  const changePassword = useCallback(
+    async (payload: ChangePasswordRequest): Promise<UserDto> => {
+      const response = await apiRequest<AuthResponse>('/auth/change-password', {
+        method: 'POST',
+        body: payload,
+        includeCredentials: true,
+      });
+      setAccessToken(response.accessToken);
+      setUser(response.user);
+      return response.user;
+    },
+    [],
+  );
+
   const value = useMemo(
     () => ({
       user,
@@ -126,8 +157,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       logout,
+      updateProfile,
+      changePassword,
     }),
-    [user, isBootstrapping, login, register, logout],
+    [user, isBootstrapping, login, register, logout, updateProfile, changePassword],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -14,6 +14,7 @@ import { DashboardPage } from '@/pages/dashboard-page';
 import { LoginPage } from '@/pages/login-page';
 import { RecurrencesPage } from '@/pages/recurrences-page';
 import { RegisterPage } from '@/pages/register-page';
+import { SettingsPage } from '@/pages/settings-page';
 import { TransactionsPage } from '@/pages/transactions-page';
 
 function ThemedToaster() {
@@ -56,6 +57,7 @@ export function App() {
                 <Route path="/accounts" element={<AccountsPage />} />
                 <Route path="/recurrences" element={<RecurrencesPage />} />
                 <Route path="/categories" element={<CategoriesPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
               </Route>
             </Route>
 

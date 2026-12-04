@@ -1,22 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  ArrowDownRight,
   ArrowLeftRight,
+  ArrowUpRight,
   Ban,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Hash,
   Layers,
   Loader2,
   Pencil,
   Plus,
   RotateCcw,
+  Scale,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DateModeToggle } from '@/components/shared/date-mode-toggle';
-import { MonthSelector } from '@/components/shared/month-selector';
+import {
+  PeriodFilter,
+  type PeriodFilterValue,
+} from '@/components/shared/period-filter';
 import {
   ConfirmTransactionModal,
   type ConfirmableTransaction,
@@ -31,7 +39,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog, EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import {
+  MultiSelect,
+  type MultiSelectOption,
+} from '@/components/ui/multi-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -55,28 +66,39 @@ import {
   formatCurrency,
   formatIsoDate,
   getCurrentYearMonth,
+  getEndOfYearMonth,
   PAYMENT_METHOD_LABELS,
   TRANSACTION_STATUS_LABELS,
+  TRANSACTION_TYPE_LABELS,
 } from '@/lib/format';
 import { DynamicCategoryIcon } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import type {
   DateMode,
+  ListTransactionsParams,
   PaymentMethod,
   TransactionDto,
   TransactionStatus,
   TransactionType,
 } from '@/types/api';
 
-const PAYMENT_METHODS: PaymentMethod[] = [
-  'PIX',
-  'DEBIT',
-  'CREDIT',
-  'CASH',
-  'BOLETO',
-  'BANK_TRANSFER',
-  'OTHER',
+const TYPE_OPTIONS: readonly MultiSelectOption[] = [
+  { value: 'EXPENSE', label: 'Despesa', color: '#e11d48' },
+  { value: 'INCOME', label: 'Receita', color: '#059669' },
 ];
+
+const STATUS_OPTIONS: readonly MultiSelectOption[] = [
+  { value: 'CONFIRMED', label: 'Confirmada', color: '#10b981' },
+  { value: 'PENDING', label: 'Pendente', color: '#f59e0b' },
+  { value: 'CANCELLED', label: 'Cancelada', color: '#71717a' },
+];
+
+const PAYMENT_METHOD_OPTIONS: readonly MultiSelectOption[] = (
+  ['PIX', 'DEBIT', 'CREDIT', 'CASH', 'BOLETO', 'BANK_TRANSFER', 'OTHER'] as PaymentMethod[]
+).map((pm) => ({
+  value: pm,
+  label: PAYMENT_METHOD_LABELS[pm],
+}));
 
 function getStatusBadgeVariant(status: TransactionStatus) {
   if (status === 'CONFIRMED') return 'income';
@@ -84,22 +106,40 @@ function getStatusBadgeVariant(status: TransactionStatus) {
   return 'muted';
 }
 
+interface FilterChip {
+  key: string;
+  label: string;
+  onRemove: () => void;
+}
+
 export function TransactionsPage() {
   const [searchParams] = useSearchParams();
 
   const initialMonth = searchParams.get('month') || getCurrentYearMonth();
-  const initialStatus = (searchParams.get('status') as TransactionStatus | null) || '';
+  const initialStatus = searchParams.get('status') as TransactionStatus | null;
 
-  const [month, setMonth] = useState<string>(initialMonth);
+  const [period, setPeriod] = useState<PeriodFilterValue>(() => ({
+    mode: 'single',
+    month: initialMonth,
+    months: [initialMonth],
+    from: `${initialMonth}-01`,
+    to: getEndOfYearMonth(initialMonth),
+  }));
   const [dateMode, setDateMode] = useState<DateMode>('settlement');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TransactionType | ''>('');
-  const [statusFilter, setStatusFilter] = useState<TransactionStatus | ''>(initialStatus);
-  const [categoryId, setCategoryId] = useState('');
-  const [accountId, setAccountId] = useState('');
-  const [creditCardId, setCreditCardId] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('');
+
+  // Multi-filtros Onda 2
+  const [types, setTypes] = useState<TransactionType[]>([]);
+  const [statuses, setStatuses] = useState<TransactionStatus[]>(() =>
+    initialStatus && ['PENDING', 'CONFIRMED', 'CANCELLED'].includes(initialStatus)
+      ? [initialStatus]
+      : [],
+  );
+  const [categoryIds, setCategoryIds] = useState<string[]>([]);
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [creditCardIds, setCreditCardIds] = useState<string[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [page, setPage] = useState(1);
 
   // Modals state
@@ -122,65 +162,218 @@ export function TransactionsPage() {
   const accountsQuery = useAccounts(true);
   const cardsQuery = useCreditCards(true);
 
-  const queryParams = useMemo(
-    () => ({
-      month,
-      dateMode,
-      search: debouncedSearch || undefined,
-      type: typeFilter || undefined,
-      status: statusFilter || undefined,
-      categoryId: categoryId || undefined,
-      accountId: accountId || undefined,
-      creditCardId: creditCardId || undefined,
-      paymentMethod: paymentMethod || undefined,
-      page,
-      pageSize: 20,
-    }),
-    [
-      month,
-      dateMode,
-      debouncedSearch,
-      typeFilter,
-      statusFilter,
-      categoryId,
-      accountId,
-      creditCardId,
-      paymentMethod,
-      page,
-    ],
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
+  const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
+  const cards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data]);
+
+  const categoryOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      categories.map((c) => ({
+        value: c.id,
+        label: c.name,
+        color: c.color,
+        icon: c.icon,
+      })),
+    [categories],
   );
 
-  const transactionsQuery = useTransactions(queryParams);
+  const accountOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      accounts.map((a) => ({
+        value: a.id,
+        label: a.isArchived ? `${a.name} (arquivada)` : a.name,
+        color: a.color ?? '#6366F1',
+      })),
+    [accounts],
+  );
+
+  const cardOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      cards.map((c) => ({
+        value: c.id,
+        label: c.lastFourDigits ? `${c.name} ••${c.lastFourDigits}` : c.name,
+      })),
+    [cards],
+  );
+
+  const rangeInvalid =
+    period.mode === 'range' &&
+    Boolean(period.from && period.to && period.from > period.to);
+
+  const queryParams = useMemo<ListTransactionsParams>(() => {
+    const base: ListTransactionsParams = {
+      dateMode,
+      search: debouncedSearch || undefined,
+      types: types.length > 0 ? types : undefined,
+      statuses: statuses.length > 0 ? statuses : undefined,
+      categoryIds: categoryIds.length > 0 ? categoryIds : undefined,
+      accountIds: accountIds.length > 0 ? accountIds : undefined,
+      creditCardIds: creditCardIds.length > 0 ? creditCardIds : undefined,
+      paymentMethods: paymentMethods.length > 0 ? paymentMethods : undefined,
+      page,
+      pageSize: 20,
+    };
+
+    if (period.mode === 'single') {
+      base.month = period.month;
+    } else if (period.mode === 'multiple') {
+      if (period.months.length > 0) {
+        base.months = period.months;
+      }
+    } else if (period.mode === 'range') {
+      base.from = period.from || undefined;
+      base.to = period.to || undefined;
+    }
+
+    return base;
+  }, [
+    period,
+    dateMode,
+    debouncedSearch,
+    types,
+    statuses,
+    categoryIds,
+    accountIds,
+    creditCardIds,
+    paymentMethods,
+    page,
+  ]);
+
+  const transactionsQuery = useTransactions(queryParams, {
+    enabled: !rangeInvalid,
+  });
   const cancelMutation = useCancelTransaction();
   const deleteMutation = useDeleteTransaction();
   const deleteGroupMutation = useDeleteInstallmentGroup();
 
   const items = transactionsQuery.data?.data ?? [];
   const meta = transactionsQuery.data?.meta;
+  const summary = transactionsQuery.data?.summary;
+
   const isInitialLoading = transactionsQuery.isPending && !transactionsQuery.data;
   const isUpdating =
     Boolean(transactionsQuery.data) &&
     (transactionsQuery.isPlaceholderData || transactionsQuery.isFetching);
 
-  const hasActiveFilters = Boolean(
-    debouncedSearch ||
-      typeFilter ||
-      statusFilter ||
-      categoryId ||
-      accountId ||
-      creditCardId ||
-      paymentMethod,
-  );
+  // Chips removíveis dos filtros ativos
+  const activeChips = useMemo<FilterChip[]>(() => {
+    const chips: FilterChip[] = [];
+
+    if (debouncedSearch) {
+      chips.push({
+        key: 'search',
+        label: `Busca: "${debouncedSearch}"`,
+        onRemove: () => {
+          setSearchInput('');
+          setDebouncedSearch('');
+          setPage(1);
+        },
+      });
+    }
+
+    for (const t of types) {
+      chips.push({
+        key: `type-${t}`,
+        label: `Tipo: ${TRANSACTION_TYPE_LABELS[t]}`,
+        onRemove: () => {
+          setTypes((prev) => prev.filter((item) => item !== t));
+          setPage(1);
+        },
+      });
+    }
+
+    for (const s of statuses) {
+      chips.push({
+        key: `status-${s}`,
+        label: `Status: ${TRANSACTION_STATUS_LABELS[s]}`,
+        onRemove: () => {
+          setStatuses((prev) => prev.filter((item) => item !== s));
+          setPage(1);
+        },
+      });
+    }
+
+    for (const id of categoryIds) {
+      const cat = categories.find((c) => c.id === id);
+      chips.push({
+        key: `cat-${id}`,
+        label: `Categoria: ${cat?.name ?? 'Selecionada'}`,
+        onRemove: () => {
+          setCategoryIds((prev) => prev.filter((item) => item !== id));
+          setPage(1);
+        },
+      });
+    }
+
+    for (const id of accountIds) {
+      const acc = accounts.find((a) => a.id === id);
+      chips.push({
+        key: `acc-${id}`,
+        label: `Conta: ${acc?.name ?? 'Selecionada'}`,
+        onRemove: () => {
+          setAccountIds((prev) => prev.filter((item) => item !== id));
+          setPage(1);
+        },
+      });
+    }
+
+    for (const id of creditCardIds) {
+      const card = cards.find((c) => c.id === id);
+      chips.push({
+        key: `card-${id}`,
+        label: `Cartão: ${card?.name ?? 'Selecionado'}`,
+        onRemove: () => {
+          setCreditCardIds((prev) => prev.filter((item) => item !== id));
+          setPage(1);
+        },
+      });
+    }
+
+    for (const pm of paymentMethods) {
+      chips.push({
+        key: `pm-${pm}`,
+        label: `Pagamento: ${PAYMENT_METHOD_LABELS[pm]}`,
+        onRemove: () => {
+          setPaymentMethods((prev) => prev.filter((item) => item !== pm));
+          setPage(1);
+        },
+      });
+    }
+
+    return chips;
+  }, [
+    debouncedSearch,
+    types,
+    statuses,
+    categoryIds,
+    accountIds,
+    creditCardIds,
+    paymentMethods,
+    categories,
+    accounts,
+    cards,
+  ]);
+
+  const hasNonDefaultPeriod = period.mode !== 'single';
+  const hasActiveFilters = activeChips.length > 0 || hasNonDefaultPeriod;
 
   const resetFilters = () => {
+    const current = getCurrentYearMonth();
+    setPeriod({
+      mode: 'single',
+      month: current,
+      months: [current],
+      from: `${current}-01`,
+      to: getEndOfYearMonth(current),
+    });
     setSearchInput('');
     setDebouncedSearch('');
-    setTypeFilter('');
-    setStatusFilter('');
-    setCategoryId('');
-    setAccountId('');
-    setCreditCardId('');
-    setPaymentMethod('');
+    setTypes([]);
+    setStatuses([]);
+    setCategoryIds([]);
+    setAccountIds([]);
+    setCreditCardIds([]);
+    setPaymentMethods([]);
     setPage(1);
   };
 
@@ -270,18 +463,20 @@ export function TransactionsPage() {
         </div>
       </div>
 
-      {/* Period & Filters Card */}
+      {/* Period & Advanced Multi-Filters Card */}
       <Card>
         <CardContent className="p-4 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Top Row: PeriodFilter + DateModeToggle */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+            <PeriodFilter
+              value={period}
+              onChange={(next) => {
+                setPeriod(next);
+                setPage(1);
+              }}
+            />
+
             <div className="flex flex-wrap items-center gap-2.5">
-              <MonthSelector
-                month={month}
-                onChange={(next) => {
-                  setMonth(next);
-                  setPage(1);
-                }}
-              />
               <DateModeToggle
                 value={dateMode}
                 onChange={(mode) => {
@@ -289,18 +484,18 @@ export function TransactionsPage() {
                   setPage(1);
                 }}
               />
-            </div>
 
-            {hasActiveFilters && (
-              <Button size="sm" variant="ghost" onClick={resetFilters}>
-                <RotateCcw className="h-3.5 w-3.5" />
-                Limpar filtros
-              </Button>
-            )}
+              {hasActiveFilters && (
+                <Button size="sm" variant="ghost" onClick={resetFilters}>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Limpar filtros
+                </Button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-            {/* Search */}
+          {/* Search + Multi-Selects Grid */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
             <div className="relative sm:col-span-2 lg:col-span-2 xl:col-span-2">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <Input
@@ -311,106 +506,223 @@ export function TransactionsPage() {
               />
             </div>
 
-            {/* Type */}
-            <Select
-              aria-label="Filtrar por tipo"
-              value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value as TransactionType | '');
+            <MultiSelect
+              label="Tipos"
+              options={TYPE_OPTIONS}
+              selected={types}
+              onChange={(next) => {
+                setTypes(next as TransactionType[]);
                 setPage(1);
               }}
-            >
-              <option value="">Todos os tipos</option>
-              <option value="EXPENSE">Despesas</option>
-              <option value="INCOME">Receitas</option>
-            </Select>
+            />
 
-            {/* Status */}
-            <Select
-              aria-label="Filtrar por status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as TransactionStatus | '');
+            <MultiSelect
+              label="Status"
+              options={STATUS_OPTIONS}
+              selected={statuses}
+              onChange={(next) => {
+                setStatuses(next as TransactionStatus[]);
                 setPage(1);
               }}
-            >
-              <option value="">Todos os status</option>
-              <option value="CONFIRMED">Confirmadas</option>
-              <option value="PENDING">Pendentes</option>
-              <option value="CANCELLED">Canceladas</option>
-            </Select>
+            />
 
-            {/* Category */}
-            <Select
-              aria-label="Filtrar por categoria"
-              value={categoryId}
-              onChange={(e) => {
-                setCategoryId(e.target.value);
+            <MultiSelect
+              label="Categorias"
+              options={categoryOptions}
+              selected={categoryIds}
+              onChange={(next) => {
+                setCategoryIds(next);
                 setPage(1);
               }}
-            >
-              <option value="">Todas categorias</option>
-              {(categoriesQuery.data ?? []).map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </Select>
+              searchable
+              searchPlaceholder="Buscar categoria..."
+            />
 
-            {/* Account */}
-            <Select
-              aria-label="Filtrar por conta"
-              value={accountId}
-              onChange={(e) => {
-                setAccountId(e.target.value);
+            <MultiSelect
+              label="Contas"
+              options={accountOptions}
+              selected={accountIds}
+              onChange={(next) => {
+                setAccountIds(next);
                 setPage(1);
               }}
-            >
-              <option value="">Todas contas</option>
-              {(accountsQuery.data ?? []).map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </Select>
+              searchable
+              searchPlaceholder="Buscar conta..."
+            />
 
-            {/* Card / Payment Method */}
-            <Select
-              aria-label="Filtrar por cartão"
-              value={creditCardId}
-              onChange={(e) => {
-                setCreditCardId(e.target.value);
+            <MultiSelect
+              label="Cartões"
+              options={cardOptions}
+              selected={creditCardIds}
+              onChange={(next) => {
+                setCreditCardIds(next);
                 setPage(1);
               }}
-            >
-              <option value="">Todos cartões</option>
-              {(cardsQuery.data ?? []).map((card) => (
-                <option key={card.id} value={card.id}>
-                  {card.name}
-                </option>
-              ))}
-            </Select>
+            />
+
+            <MultiSelect
+              label="Pagamento"
+              options={PAYMENT_METHOD_OPTIONS}
+              selected={paymentMethods}
+              onChange={(next) => {
+                setPaymentMethods(next as PaymentMethod[]);
+                setPage(1);
+              }}
+              align="right"
+            />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-            <Select
-              aria-label="Filtrar por forma de pagamento"
-              value={paymentMethod}
-              onChange={(e) => {
-                setPaymentMethod(e.target.value as PaymentMethod | '');
-                setPage(1);
-              }}
-            >
-              <option value="">Todas formas de pagamento</option>
-              {PAYMENT_METHODS.map((pm) => (
-                <option key={pm} value={pm}>
-                  {PAYMENT_METHOD_LABELS[pm]}
-                </option>
+          {/* Active removable filter chips */}
+          {activeChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-3">
+              <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">
+                Filtros ativos:
+              </span>
+              {activeChips.map((chip) => (
+                <span
+                  key={chip.key}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                >
+                  <span>{chip.label}</span>
+                  <button
+                    type="button"
+                    onClick={chip.onRemove}
+                    aria-label={`Remover filtro ${chip.label}`}
+                    className="rounded-full p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
               ))}
-            </Select>
-          </div>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      {/* Totalizador Consolidado (summary da API sobre todo o conjunto filtrado) */}
+      {isInitialLoading ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Card key={i} className="p-4 space-y-2.5">
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-6 w-32" />
+              <Skeleton className="h-3 w-40" />
+            </Card>
+          ))}
+        </div>
+      ) : summary ? (
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 transition-opacity duration-200',
+            isUpdating ? 'opacity-75' : 'opacity-100',
+          )}
+        >
+          {/* Receitas */}
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  Receitas
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--income-soft)] text-[var(--income)]">
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </span>
+              </div>
+              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--income)] tabular-nums">
+                {formatCurrency(summary.incomeTotalCents)}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                Conf.: {formatCurrency(summary.incomeConfirmedCents)} · Prev.:{' '}
+                {formatCurrency(summary.incomePendingCents)}
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* Despesas */}
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  Despesas
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--expense-soft)] text-[var(--expense)]">
+                  <ArrowDownRight className="h-3.5 w-3.5" />
+                </span>
+              </div>
+              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--expense)] tabular-nums">
+                {formatCurrency(summary.expenseTotalCents)}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                Conf.: {formatCurrency(summary.expenseConfirmedCents)} · Prev.:{' '}
+                {formatCurrency(summary.expensePendingCents)}
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* Saldo do Filtro */}
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  Saldo do Filtro
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
+                  <Scale className="h-3.5 w-3.5" />
+                </span>
+              </div>
+              <p
+                className={cn(
+                  'mt-2 text-lg font-semibold tracking-tight tabular-nums',
+                  summary.netTotalCents >= 0
+                    ? 'text-[var(--income)]'
+                    : 'text-[var(--expense)]',
+                )}
+              >
+                {summary.netTotalCents > 0 ? '+' : ''}
+                {formatCurrency(summary.netTotalCents)}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Receitas menos despesas do conjunto filtrado
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* Lançamentos */}
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  Lançamentos
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                  <Hash className="h-3.5 w-3.5" />
+                </span>
+              </div>
+              <p className="mt-2 text-lg font-semibold tracking-tight text-[var(--text)] tabular-nums">
+                {summary.totalCount}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {summary.undefinedAmountCount > 0 && (
+                  <Badge variant="pending" className="tabular-nums">
+                    {summary.undefinedAmountCount} a definir
+                  </Badge>
+                )}
+                {summary.cancelledCount > 0 && (
+                  <Badge variant="muted" className="tabular-nums">
+                    {summary.cancelledCount}{' '}
+                    {summary.cancelledCount === 1 ? 'cancelado' : 'cancelados'}
+                  </Badge>
+                )}
+                {summary.undefinedAmountCount === 0 && summary.cancelledCount === 0 && (
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Total encontrado no filtro
+                  </span>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
 
       {/* Listing */}
       {isInitialLoading ? (
@@ -426,7 +738,7 @@ export function TransactionsPage() {
           description={
             hasActiveFilters
               ? 'Tente ajustar ou limpar os filtros selecionados.'
-              : 'Comece registrando sua primeira movimentação ou compra parcelada neste mês.'
+              : 'Comece registrando sua primeira movimentação ou compra parcelada neste período.'
           }
           action={
             hasActiveFilters ? (
@@ -633,6 +945,45 @@ export function TransactionsPage() {
                   );
                 })}
               </TableBody>
+
+              {/* Rodapé Consolidado da Tabela (Conjunto Filtrado Completo) */}
+              {summary && (
+                <tfoot className="border-t border-[var(--border)] bg-[var(--surface-elevated)]/50">
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="px-4 py-3 text-xs text-[var(--text-muted)] tabular-nums"
+                    >
+                      Total consolidado ({summary.totalCount}{' '}
+                      {summary.totalCount === 1 ? 'lançamento' : 'lançamentos'} no filtro) ·{' '}
+                      <span className="text-[var(--income)] font-medium">
+                        +{formatCurrency(summary.incomeTotalCents)}
+                      </span>{' '}
+                      /{' '}
+                      <span className="text-[var(--expense)] font-medium">
+                        -{formatCurrency(summary.expenseTotalCents)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs font-medium text-[var(--text-muted)]">
+                      Saldo:
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <span
+                        className={cn(
+                          'text-sm font-semibold tabular-nums',
+                          summary.netTotalCents >= 0
+                            ? 'text-[var(--income)]'
+                            : 'text-[var(--expense)]',
+                        )}
+                      >
+                        {summary.netTotalCents > 0 ? '+' : ''}
+                        {formatCurrency(summary.netTotalCents)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3" />
+                  </tr>
+                </tfoot>
+              )}
             </Table>
           </Card>
 

@@ -13,6 +13,8 @@ import {
   invalidateFinancialQueries,
   invalidateRecurrenceQueries,
   queryKeys,
+  serializeDashboardFilters,
+  serializeTransactionsParams,
 } from '@/lib/query-keys';
 import type {
   AccountDto,
@@ -28,16 +30,17 @@ import type {
   CreateTransactionRequest,
   CreditCardDto,
   DashboardCashflowResponse,
+  DashboardFilters,
   DashboardSummaryResponse,
   DataResponse,
   DateMode,
   ListTransactionsParams,
   MaterializeRecurrencesResponse,
-  PaginatedResponse,
   RecurrenceRuleDto,
   StatementDetailDto,
   StatementDto,
   TransactionDto,
+  TransactionsListResponse,
   UpdateAccountRequest,
   UpdateCategoryRequest,
   UpdateCreditCardRequest,
@@ -49,12 +52,20 @@ import type {
 // Queries
 // ============================================================================
 
-export function useDashboardSummary(month: string, dateMode: DateMode) {
+export function useDashboardSummary(
+  month: string,
+  dateMode: DateMode,
+  filters?: DashboardFilters,
+) {
   return useQuery({
-    queryKey: queryKeys.dashboard.summary(month, dateMode),
+    queryKey: queryKeys.dashboard.summary(month, dateMode, filters),
     queryFn: () =>
       apiRequest<DashboardSummaryResponse>('/dashboard/summary', {
-        query: { month, dateMode },
+        query: {
+          month,
+          dateMode,
+          ...serializeDashboardFilters(filters),
+        },
       }),
     placeholderData: keepPreviousData,
   });
@@ -64,38 +75,33 @@ export function useDashboardCashflow(
   months: number,
   endMonth: string,
   dateMode: DateMode,
+  filters?: DashboardFilters,
 ) {
   return useQuery({
-    queryKey: queryKeys.dashboard.cashflow(months, endMonth, dateMode),
+    queryKey: queryKeys.dashboard.cashflow(months, endMonth, dateMode, filters),
     queryFn: () =>
       apiRequest<DashboardCashflowResponse>('/dashboard/cashflow', {
-        query: { months, endMonth, dateMode },
+        query: {
+          months,
+          endMonth,
+          dateMode,
+          ...serializeDashboardFilters(filters),
+        },
       }),
     placeholderData: keepPreviousData,
   });
 }
 
-export function useTransactions(params: ListTransactionsParams) {
+export function useTransactions(
+  params: ListTransactionsParams,
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: queryKeys.transactions.list(params),
+    enabled: options?.enabled ?? true,
     queryFn: () =>
-      apiRequest<PaginatedResponse<TransactionDto>>('/transactions', {
-        query: {
-          month: params.month,
-          from: params.from,
-          to: params.to,
-          dateMode: params.dateMode,
-          type: params.type,
-          status: params.status,
-          categoryId: params.categoryId,
-          accountId: params.accountId,
-          creditCardId: params.creditCardId,
-          statementId: params.statementId,
-          paymentMethod: params.paymentMethod,
-          search: params.search,
-          page: params.page,
-          pageSize: params.pageSize,
-        },
+      apiRequest<TransactionsListResponse>('/transactions', {
+        query: serializeTransactionsParams(params),
       }),
     placeholderData: keepPreviousData,
   });

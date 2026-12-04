@@ -10,8 +10,11 @@ import {
   ExternalLink,
   Loader2,
   PieChart as PieChartIcon,
+  RotateCcw,
+  SlidersHorizontal,
   TrendingUp,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -44,9 +47,16 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
+import {
+  MultiSelect,
+  type MultiSelectOption,
+} from '@/components/ui/multi-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTheme } from '@/contexts/theme-context';
 import {
+  useAccounts,
+  useCategories,
+  useCreditCards,
   useDashboardCashflow,
   useDashboardSummary,
 } from '@/hooks/use-finance-queries';
@@ -59,10 +69,36 @@ import {
   PAYMENT_METHOD_LABELS,
   shiftYearMonth,
   STATEMENT_STATUS_LABELS,
+  TRANSACTION_STATUS_LABELS,
+  TRANSACTION_TYPE_LABELS,
 } from '@/lib/format';
 import { DynamicCategoryIcon } from '@/lib/icons';
 import { cn } from '@/lib/utils';
-import type { DateMode, StatementStatus } from '@/types/api';
+import type {
+  DashboardFilters,
+  DashboardTransactionStatus,
+  DateMode,
+  PaymentMethod,
+  StatementStatus,
+  TransactionType,
+} from '@/types/api';
+
+const DASHBOARD_TYPE_OPTIONS: readonly MultiSelectOption[] = [
+  { value: 'EXPENSE', label: 'Despesa', color: '#e11d48' },
+  { value: 'INCOME', label: 'Receita', color: '#059669' },
+];
+
+const DASHBOARD_STATUS_OPTIONS: readonly MultiSelectOption[] = [
+  { value: 'CONFIRMED', label: 'Confirmada', color: '#10b981' },
+  { value: 'PENDING', label: 'Pendente', color: '#f59e0b' },
+];
+
+const DASHBOARD_PAYMENT_OPTIONS: readonly MultiSelectOption[] = (
+  ['PIX', 'DEBIT', 'CREDIT', 'CASH', 'BOLETO', 'BANK_TRANSFER', 'OTHER'] as PaymentMethod[]
+).map((pm) => ({
+  value: pm,
+  label: PAYMENT_METHOD_LABELS[pm],
+}));
 
 function getStatementBadgeVariant(status: StatementStatus) {
   if (status === 'PAID') return 'income';
@@ -76,17 +112,155 @@ function formatChartDataLabel(value: unknown): string {
   return formatCurrencyCompact(num);
 }
 
+interface FilterChip {
+  key: string;
+  label: string;
+  onRemove: () => void;
+}
+
 export function DashboardPage() {
   const { theme } = useTheme();
   const [month, setMonth] = useState<string>(getCurrentYearMonth);
   const [dateMode, setDateMode] = useState<DateMode>('settlement');
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
 
+  // Filtros opcionais do Dashboard (recolhidos por padrão — visão geral completa)
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [categoryIds, setCategoryIds] = useState<string[]>([]);
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [creditCardIds, setCreditCardIds] = useState<string[]>([]);
+  const [types, setTypes] = useState<TransactionType[]>([]);
+  const [statuses, setStatuses] = useState<DashboardTransactionStatus[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+
+  const categoriesQuery = useCategories();
+  const accountsQuery = useAccounts(true);
+  const cardsQuery = useCreditCards(true);
+
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
+  const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
+  const cards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data]);
+
+  const categoryOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      categories.map((c) => ({
+        value: c.id,
+        label: c.name,
+        color: c.color,
+        icon: c.icon,
+      })),
+    [categories],
+  );
+
+  const accountOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      accounts.map((a) => ({
+        value: a.id,
+        label: a.isArchived ? `${a.name} (arquivada)` : a.name,
+        color: a.color ?? '#6366F1',
+      })),
+    [accounts],
+  );
+
+  const cardOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      cards.map((c) => ({
+        value: c.id,
+        label: c.lastFourDigits ? `${c.name} ••${c.lastFourDigits}` : c.name,
+      })),
+    [cards],
+  );
+
+  const dashboardFilters = useMemo<DashboardFilters>(
+    () => ({
+      categoryIds,
+      accountIds,
+      creditCardIds,
+      types,
+      statuses,
+      paymentMethods,
+    }),
+    [categoryIds, accountIds, creditCardIds, types, statuses, paymentMethods],
+  );
+
+  const activeChips = useMemo<FilterChip[]>(() => {
+    const chips: FilterChip[] = [];
+
+    for (const id of categoryIds) {
+      const cat = categories.find((c) => c.id === id);
+      chips.push({
+        key: `cat-${id}`,
+        label: `Categoria: ${cat?.name ?? 'Selecionada'}`,
+        onRemove: () => setCategoryIds((prev) => prev.filter((item) => item !== id)),
+      });
+    }
+    for (const id of accountIds) {
+      const acc = accounts.find((a) => a.id === id);
+      chips.push({
+        key: `acc-${id}`,
+        label: `Conta: ${acc?.name ?? 'Selecionada'}`,
+        onRemove: () => setAccountIds((prev) => prev.filter((item) => item !== id)),
+      });
+    }
+    for (const id of creditCardIds) {
+      const card = cards.find((c) => c.id === id);
+      chips.push({
+        key: `card-${id}`,
+        label: `Cartão: ${card?.name ?? 'Selecionado'}`,
+        onRemove: () => setCreditCardIds((prev) => prev.filter((item) => item !== id)),
+      });
+    }
+    for (const t of types) {
+      chips.push({
+        key: `type-${t}`,
+        label: `Tipo: ${TRANSACTION_TYPE_LABELS[t]}`,
+        onRemove: () => setTypes((prev) => prev.filter((item) => item !== t)),
+      });
+    }
+    for (const s of statuses) {
+      chips.push({
+        key: `status-${s}`,
+        label: `Status: ${TRANSACTION_STATUS_LABELS[s]}`,
+        onRemove: () => setStatuses((prev) => prev.filter((item) => item !== s)),
+      });
+    }
+    for (const pm of paymentMethods) {
+      chips.push({
+        key: `pm-${pm}`,
+        label: `Pagamento: ${PAYMENT_METHOD_LABELS[pm]}`,
+        onRemove: () => setPaymentMethods((prev) => prev.filter((item) => item !== pm)),
+      });
+    }
+
+    return chips;
+  }, [
+    categoryIds,
+    accountIds,
+    creditCardIds,
+    types,
+    statuses,
+    paymentMethods,
+    categories,
+    accounts,
+    cards,
+  ]);
+
+  const activeFilterCount = activeChips.length;
+
+  const clearAllFilters = () => {
+    setCategoryIds([]);
+    setAccountIds([]);
+    setCreditCardIds([]);
+    setTypes([]);
+    setStatuses([]);
+    setPaymentMethods([]);
+  };
+
   const cashflowEndMonth = useMemo(() => shiftYearMonth(month, 3), [month]);
   const selectedMonthLabel = useMemo(() => formatYearMonthShort(month), [month]);
 
-  const summaryQuery = useDashboardSummary(month, dateMode);
-  const cashflowQuery = useDashboardCashflow(7, cashflowEndMonth, dateMode);
+  const summaryQuery = useDashboardSummary(month, dateMode, dashboardFilters);
+  const cashflowQuery = useDashboardCashflow(7, cashflowEndMonth, dateMode, dashboardFilters);
 
   const summary = summaryQuery.data;
   const isInitialSummaryLoading = summaryQuery.isPending && !summary;
@@ -162,8 +336,120 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <MonthSelector month={month} onChange={setMonth} />
           <DateModeToggle value={dateMode} onChange={setDateMode} />
+          <Button
+            variant={filtersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            aria-expanded={filtersOpen}
+            className={cn(
+              activeFilterCount > 0 &&
+                'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50 text-[var(--text)]',
+            )}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filtros</span>
+            {activeFilterCount > 0 && (
+              <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-semibold text-[var(--primary-foreground)] tabular-nums">
+                {activeFilterCount}
+              </span>
+            )}
+          </Button>
         </div>
       </div>
+
+      {/* Painel Recolhível de Filtros Opcionais */}
+      {filtersOpen && (
+        <Card className="page-enter">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">
+                Filtrar indicadores, gráficos, faturas e pendências do Dashboard
+              </p>
+              {activeFilterCount > 0 && (
+                <Button size="sm" variant="ghost" onClick={clearAllFilters}>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Limpar
+                </Button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              <MultiSelect
+                label="Categorias"
+                options={categoryOptions}
+                selected={categoryIds}
+                onChange={setCategoryIds}
+                searchable
+                searchPlaceholder="Buscar categoria..."
+              />
+              <MultiSelect
+                label="Contas"
+                options={accountOptions}
+                selected={accountIds}
+                onChange={setAccountIds}
+                searchable
+                searchPlaceholder="Buscar conta..."
+              />
+              <MultiSelect
+                label="Cartões"
+                options={cardOptions}
+                selected={creditCardIds}
+                onChange={setCreditCardIds}
+              />
+              <MultiSelect
+                label="Tipos"
+                options={DASHBOARD_TYPE_OPTIONS}
+                selected={types}
+                onChange={(next) => setTypes(next as TransactionType[])}
+              />
+              <MultiSelect
+                label="Status"
+                options={DASHBOARD_STATUS_OPTIONS}
+                selected={statuses}
+                onChange={(next) => setStatuses(next as DashboardTransactionStatus[])}
+              />
+              <MultiSelect
+                label="Pagamento"
+                options={DASHBOARD_PAYMENT_OPTIONS}
+                selected={paymentMethods}
+                onChange={(next) => setPaymentMethods(next as PaymentMethod[])}
+                align="right"
+              />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Barra Discreta de Chips de Filtros Ativos */}
+      {activeFilterCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary-soft)]/40 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-semibold text-[var(--primary)]">
+              Visão filtrada:
+            </span>
+            {activeChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`Remover filtro ${chip.label}`}
+                  className="rounded-full p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <Button size="sm" variant="ghost" onClick={clearAllFilters}>
+            <RotateCcw className="h-3.5 w-3.5" />
+            Limpar filtros (voltar à visão geral)
+          </Button>
+        </div>
+      )}
 
       {/* Amber Alert Banner for Undefined Pending Transactions */}
       {summary && summary.totals.undefinedPendingCount > 0 && (
@@ -541,7 +827,11 @@ export function DashboardPage() {
               <EmptyState
                 icon={<PieChartIcon className="h-5 w-5" />}
                 title="Sem despesas categorizadas"
-                description="Nenhuma despesa com valor definido foi registrada neste período."
+                description={
+                  activeFilterCount > 0
+                    ? 'Nenhuma despesa corresponde aos filtros aplicados neste período.'
+                    : 'Nenhuma despesa com valor definido foi registrada neste período.'
+                }
                 className="h-72"
               />
             ) : (

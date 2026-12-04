@@ -13,6 +13,7 @@ export type AccountType =
 export type CategoryType = 'INCOME' | 'EXPENSE' | 'BOTH';
 export type TransactionType = 'INCOME' | 'EXPENSE';
 export type TransactionStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED';
+export type DashboardTransactionStatus = Exclude<TransactionStatus, 'CANCELLED'>;
 export type PaymentMethod =
   | 'PIX'
   | 'DEBIT'
@@ -90,6 +91,21 @@ export interface RegisterRequest {
 export interface LoginRequest {
   email: string;
   password: string;
+}
+
+export interface UpdateProfileRequest {
+  name?: string;
+  email?: string;
+  currentPassword?: string;
+}
+
+export interface UpdateProfileResponse {
+  user: UserDto;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
 }
 
 // --- Accounts ---
@@ -248,18 +264,42 @@ export interface TransactionDto {
   updatedAt: string;
 }
 
+export interface TransactionsSummaryDto {
+  totalCount: number;
+  incomeConfirmedCents: number;
+  incomePendingCents: number;
+  incomeTotalCents: number;
+  expenseConfirmedCents: number;
+  expensePendingCents: number;
+  expenseTotalCents: number;
+  netTotalCents: number;
+  undefinedAmountCount: number;
+  cancelledCount: number;
+}
+
+export interface TransactionsListResponse extends PaginatedResponse<TransactionDto> {
+  summary: TransactionsSummaryDto;
+}
+
 export interface ListTransactionsParams {
   month?: string;
+  months?: string[];
   from?: string;
   to?: string;
   dateMode?: DateMode;
   type?: TransactionType;
+  types?: TransactionType[];
   status?: TransactionStatus;
+  statuses?: TransactionStatus[];
   categoryId?: string;
+  categoryIds?: string[];
   accountId?: string;
+  accountIds?: string[];
   creditCardId?: string;
+  creditCardIds?: string[];
   statementId?: string;
   paymentMethod?: PaymentMethod;
+  paymentMethods?: PaymentMethod[];
   search?: string;
   page?: number;
   pageSize?: number;
@@ -395,6 +435,24 @@ export interface MaterializeRecurrencesResponse {
 }
 
 // --- Dashboard ---
+export interface DashboardFilters {
+  types?: TransactionType[];
+  statuses?: DashboardTransactionStatus[];
+  categoryIds?: string[];
+  accountIds?: string[];
+  creditCardIds?: string[];
+  paymentMethods?: PaymentMethod[];
+}
+
+export interface DashboardAppliedFilters {
+  types: TransactionType[];
+  statuses: DashboardTransactionStatus[];
+  categoryIds: string[];
+  accountIds: string[];
+  creditCardIds: string[];
+  paymentMethods: PaymentMethod[];
+}
+
 export interface DashboardCategoryItem {
   categoryId: string;
   name: string;
@@ -448,6 +506,7 @@ export interface DashboardSummaryResponse {
   incomesByCategory: DashboardCategoryItem[];
   statements: DashboardStatementItem[];
   upcomingPending: DashboardUpcomingPendingItem[];
+  appliedFilters: DashboardAppliedFilters;
 }
 
 export interface DashboardCashflowPoint {
@@ -462,4 +521,5 @@ export interface DashboardCashflowPoint {
 export interface DashboardCashflowResponse {
   dateMode: DateMode;
   series: DashboardCashflowPoint[];
+  appliedFilters: DashboardAppliedFilters;
 }

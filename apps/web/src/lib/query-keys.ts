@@ -1,17 +1,84 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { CategoryType, DateMode, ListTransactionsParams } from '@/types/api';
+import type {
+  CategoryType,
+  DashboardFilters,
+  DateMode,
+  ListTransactionsParams,
+} from '@/types/api';
+
+/**
+ * Serializa arrays de filtros para CSV determinístico (sem duplicatas e ordenado).
+ * Retorna `undefined` quando vazio para omitir o parâmetro da query string e da chave de cache.
+ */
+export function serializeCsvParam(values?: readonly string[]): string | undefined {
+  if (!values || values.length === 0) return undefined;
+  const normalized = Array.from(
+    new Set(values.map((v) => v.trim()).filter(Boolean)),
+  ).sort();
+  return normalized.length > 0 ? normalized.join(',') : undefined;
+}
+
+export function serializeDashboardFilters(filters?: DashboardFilters) {
+  return {
+    types: serializeCsvParam(filters?.types),
+    statuses: serializeCsvParam(filters?.statuses),
+    categoryIds: serializeCsvParam(filters?.categoryIds),
+    accountIds: serializeCsvParam(filters?.accountIds),
+    creditCardIds: serializeCsvParam(filters?.creditCardIds),
+    paymentMethods: serializeCsvParam(filters?.paymentMethods),
+  };
+}
+
+export function serializeTransactionsParams(params: ListTransactionsParams) {
+  return {
+    month: params.month || undefined,
+    months: serializeCsvParam(params.months),
+    from: params.from || undefined,
+    to: params.to || undefined,
+    dateMode: params.dateMode,
+    type: params.type || undefined,
+    types: serializeCsvParam(params.types),
+    status: params.status || undefined,
+    statuses: serializeCsvParam(params.statuses),
+    categoryId: params.categoryId || undefined,
+    categoryIds: serializeCsvParam(params.categoryIds),
+    accountId: params.accountId || undefined,
+    accountIds: serializeCsvParam(params.accountIds),
+    creditCardId: params.creditCardId || undefined,
+    creditCardIds: serializeCsvParam(params.creditCardIds),
+    statementId: params.statementId || undefined,
+    paymentMethod: params.paymentMethod || undefined,
+    paymentMethods: serializeCsvParam(params.paymentMethods),
+    search: params.search || undefined,
+    page: params.page,
+    pageSize: params.pageSize,
+  };
+}
 
 export const queryKeys = {
   dashboard: {
     all: ['dashboard'] as const,
-    summary: (month: string, dateMode: DateMode) =>
-      ['dashboard', 'summary', month, dateMode] as const,
-    cashflow: (months: number, endMonth: string, dateMode: DateMode) =>
-      ['dashboard', 'cashflow', months, endMonth, dateMode] as const,
+    summary: (month: string, dateMode: DateMode, filters?: DashboardFilters) =>
+      ['dashboard', 'summary', month, dateMode, serializeDashboardFilters(filters)] as const,
+    cashflow: (
+      months: number,
+      endMonth: string,
+      dateMode: DateMode,
+      filters?: DashboardFilters,
+    ) =>
+      [
+        'dashboard',
+        'cashflow',
+        months,
+        endMonth,
+        dateMode,
+        serializeDashboardFilters(filters),
+      ] as const,
   },
   transactions: {
     all: ['transactions'] as const,
-    list: (params: ListTransactionsParams) => ['transactions', 'list', params] as const,
+    list: (params: ListTransactionsParams) =>
+      ['transactions', 'list', serializeTransactionsParams(params)] as const,
     detail: (id: string) => ['transactions', 'detail', id] as const,
   },
   statements: {

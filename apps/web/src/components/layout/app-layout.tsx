@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
   CreditCard,
@@ -10,6 +10,7 @@ import {
   Moon,
   Plus,
   Repeat,
+  Settings,
   Sun,
   Tags,
   Wallet,
@@ -30,6 +31,7 @@ const NAV_ITEMS = [
   { to: '/accounts', label: 'Contas', icon: Landmark, end: false },
   { to: '/recurrences', label: 'Recorrências', icon: Repeat, end: false },
   { to: '/categories', label: 'Categorias', icon: Tags, end: false },
+  { to: '/settings', label: 'Configurações', icon: Settings, end: false },
 ] as const;
 
 export function AppLayout() {
@@ -155,18 +157,25 @@ export function AppLayout() {
           <span className="text-[11px] text-[var(--text-muted)]">Alternar</span>
         </button>
 
-        <div className="flex items-center gap-2.5 rounded-lg bg-[var(--surface-elevated)]/60 px-2.5 py-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)]">
-            {userInitials}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-[var(--text)]">
-              {user?.name}
-            </p>
-            <p className="truncate text-[11px] text-[var(--text-muted)]">
-              {user?.email}
-            </p>
-          </div>
+        <div className="flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)]/60 p-1.5">
+          <Link
+            to="/settings"
+            onClick={() => setMobileMenuOpen(false)}
+            title="Abrir configurações da conta"
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1 transition-colors hover:bg-[var(--surface-hover)]/70"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-soft)] text-xs font-semibold text-[var(--primary)]">
+              {userInitials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-[var(--text)]">
+                {user?.name}
+              </p>
+              <p className="truncate text-[11px] text-[var(--text-muted)]">
+                {user?.email}
+              </p>
+            </div>
+          </Link>
           <button
             type="button"
             onClick={() => {
