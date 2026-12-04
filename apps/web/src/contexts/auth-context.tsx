@@ -37,6 +37,7 @@ interface AuthContextValue {
   updateProfile: (payload: UpdateProfileRequest) => Promise<UserDto>;
   changePassword: (payload: ChangePasswordRequest) => Promise<UserDto>;
   updateInitialBalance: (payload: UpdateInitialBalanceRequest) => Promise<UserDto>;
+  clearLocalSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -168,6 +169,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
+  const clearLocalSession = useCallback(() => {
+    clearSessionMemory();
+    setUser(null);
+    queryClient.clear();
+  }, [queryClient]);
+
   const value = useMemo(
     () => ({
       user,
@@ -179,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateProfile,
       changePassword,
       updateInitialBalance,
+      clearLocalSession,
     }),
     [
       user,
@@ -189,6 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateProfile,
       changePassword,
       updateInitialBalance,
+      clearLocalSession,
     ],
   );
 

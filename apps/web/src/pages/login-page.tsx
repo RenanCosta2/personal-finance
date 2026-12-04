@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { FormField, Input } from '@/components/ui/input';
+import { FormField, Input, Label } from '@/components/ui/input';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/contexts/theme-context';
 import { getFriendlyErrorMessage } from '@/lib/api';
@@ -113,12 +113,18 @@ export function LoginPage() {
                 />
               </FormField>
 
-              <FormField
-                label="Senha"
-                htmlFor="login-password"
-                error={fieldErrors.password}
-                required
-              >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="login-password" className="mb-0">
+                    Senha<span className="ml-0.5 text-[var(--expense)]">*</span>
+                  </Label>
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-medium text-[var(--primary)] hover:underline"
+                  >
+                    Esqueci minha senha
+                  </Link>
+                </div>
                 <Input
                   id="login-password"
                   type="password"
@@ -128,7 +134,10 @@ export function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   hasError={Boolean(fieldErrors.password)}
                 />
-              </FormField>
+                {fieldErrors.password && (
+                  <p className="text-xs text-[var(--expense)]">{fieldErrors.password}</p>
+                )}
+              </div>
 
               <Button
                 type="submit"

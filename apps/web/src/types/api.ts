@@ -121,6 +121,19 @@ export interface UpdateInitialBalanceRequest {
   initialBalanceOn: string | null;
 }
 
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  newPassword: string;
+}
+
+export interface MessageResponse {
+  message: string;
+}
+
 // --- Accounts ---
 export interface AccountDto {
   id: string;

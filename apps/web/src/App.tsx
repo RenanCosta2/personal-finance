@@ -12,10 +12,12 @@ import { CalendarPage } from '@/pages/calendar-page';
 import { CardsPage } from '@/pages/cards-page';
 import { CategoriesPage } from '@/pages/categories-page';
 import { DashboardPage } from '@/pages/dashboard-page';
+import { ForgotPasswordPage } from '@/pages/forgot-password-page';
 import { GoalsPage } from '@/pages/goals-page';
 import { LoginPage } from '@/pages/login-page';
 import { RecurrencesPage } from '@/pages/recurrences-page';
 import { RegisterPage } from '@/pages/register-page';
+import { ResetPasswordPage } from '@/pages/reset-password-page';
 import { SettingsPage } from '@/pages/settings-page';
 import { TransactionsPage } from '@/pages/transactions-page';
 import { WishlistPage } from '@/pages/wishlist-page';
@@ -49,7 +51,11 @@ export function App() {
             <Route element={<PublicOnlyRoute />}>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             </Route>
+
+            {/* Free Public Route (accessible even with an existing browser session) */}
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Protected Application Routes */}
             <Route element={<ProtectedRoute />}>
