@@ -228,3 +228,48 @@ Melhorias aplicadas exclusivamente em `apps/web/` mantendo 100% de aderência ao
 - `npm run typecheck`: **Aprovado** (`0` erros em `@financas/api` e `@financas/web`).
 - Build Web (`@financas/web` — `tsc --noEmit && vite build`): **Aprovado** (`0` erros, `0` avisos de chunk; `index`: `349.41 kB`, `vendor-charts`: `482.25 kB`, CSS: `36.53 kB`). *(Observação: durante `npm run build` na raiz, `prisma generate` de `@financas/api` encontrou lock `EPERM` do Windows em `query_engine-windows.dll.node` por existir um servidor `dev:api` ativo na máquina; `@financas/api` não foi modificado e passou integralmente em `tsc --noEmit`.)*
 - `npm test`: **Aprovado** (`8/8` arquivos, **`31/31` testes verdes**).
+
+---
+
+## 7. Atualizações — Onda 2 (Multi-filtros, Totalizador, Filtros Dashboard & Configurações)
+
+Evoluções implementadas exclusivamente em `apps/web/` consumindo os novos contratos aditivos da Seção 7 de `docs/contratos/03_backend_api.md`, preservando integralmente a fluidez da Onda 1 (`keepPreviousData`, indicadores sutis de atualização, temas Claro/Escuro via Design Tokens e `tabular-nums`).
+
+### 7.1 Contratos TypeScript, Serialização CSV & AuthContext
+- **`apps/web/src/types/api.ts`:** adicionados `TransactionsSummaryDto`, `TransactionsListResponse` (estendendo `PaginatedResponse` com `summary`), parâmetros multi-valor em `ListTransactionsParams`, `DashboardTransactionStatus`, `DashboardFilters`, `DashboardAppliedFilters` (em `DashboardSummaryResponse` e `DashboardCashflowResponse`), além de `UpdateProfileRequest`, `UpdateProfileResponse` e `ChangePasswordRequest`.
+- **`apps/web/src/lib/query-keys.ts` e `apps/web/src/hooks/use-finance-queries.ts`:**
+  - Helpers `serializeCsvParam`, `serializeDashboardFilters` e `serializeTransactionsParams` serializam arrays em CSV ordenado e sem duplicatas somente quando `length > 0`, garantindo cache determinístico no TanStack Query e URLs limpas.
+  - `useDashboardSummary` e `useDashboardCashflow` passaram a aceitar `filters?: DashboardFilters` mantendo `placeholderData: keepPreviousData`.
+  - `useTransactions` retorna `TransactionsListResponse` (incluindo `summary`) e aceita `{ enabled?: boolean }` para evitar requisições enquanto um intervalo de datas estiver inválido (`from > to`).
+- **`apps/web/src/contexts/auth-context.tsx`:**
+  - `updateProfile(payload)`: chama `PATCH /api/v1/auth/me` e atualiza `user` no contexto.
+  - `changePassword(payload)`: chama `POST /api/v1/auth/change-password` com `includeCredentials: true` e atualiza imediatamente `setAccessToken(res.accessToken)` em memória e `setUser(res.user)`.
+
+### 7.2 Novos Componentes Reutilizáveis de Filtro
+- **`apps/web/src/components/ui/multi-select.tsx` (`MultiSelect`):** popover acessível com trigger compacto exibindo contador de itens selecionados, busca interna opcional, opções com checkbox e cor/ícone Lucide, ações rápidas **"Todos"** / **"Limpar"**, e fechamento via clique fora ou `ESC`.
+- **`apps/web/src/components/shared/period-filter.tsx` (`PeriodFilter`):** controle de período em 3 modos alternáveis por abas:
+  - **Mês único** (padrão, reutilizando `MonthSelector`)
+  - **Múltiplos meses** (seletor de ano `< YYYY >` + grade 12 meses `Jan..Dez` clicáveis, suportando seleção não consecutiva até 24 meses e chips removíveis)
+  - **Intervalo** (inputs `De` / `Até` em `"YYYY-MM-DD"` com validação visual `from <= to`)
+
+### 7.3 Movimentações Avançadas & Totalizador Consolidado (`apps/web/src/pages/transactions-page.tsx`)
+- Barra de filtros evoluída com `PeriodFilter`, toggle Caixa/Competência, busca com debounce e 6 `MultiSelect`s (**Tipos**, **Status**, **Categorias**, **Contas**, **Cartões** e **Pagamento**), além de faixa de chips removíveis, botão **"Limpar filtros"** e reset automático de `page` para `1`.
+- **Totalizador Consolidado (`summary`):** 4 cards acima da listagem (**Receitas**, **Despesas**, **Saldo do Filtro** e **Lançamentos** com badges para `undefinedAmountCount` e `cancelledCount`) + rodapé consolidado (`<tfoot>`) na tabela desktop, refletindo o conjunto filtrado completo independentemente da paginação.
+
+### 7.4 Filtros Opcionais no Dashboard (`apps/web/src/pages/dashboard-page.tsx`)
+- Primeira visualização preservada limpa (visão geral completa do mês atual com painel de filtros recolhido).
+- Botão **"Filtros"** (`SlidersHorizontal`) no cabeçalho com badge de contagem ativa; painel expansível com `MultiSelect` para **Categorias**, **Contas**, **Cartões**, **Tipos**, **Status (`CONFIRMED`/`PENDING`)** e **Pagamento**, alimentando simultaneamente `/dashboard/summary` e `/dashboard/cashflow` (`M-3`..`M+3` com Data Labels).
+- Quando há filtros aplicados, exibe faixa discreta com chips removíveis e botão **"Limpar filtros (voltar à visão geral)"**.
+
+### 7.5 Nova Rota & Tela de Configurações (`/settings`)
+- **`apps/web/src/pages/settings-page.tsx` (`SettingsPage`):** registrada em `/settings` dentro de `ProtectedRoute` (`apps/web/src/App.tsx`) e acessível pelo item **"Configurações"** na sidebar/drawer e pelo clique no bloco de perfil do usuário em `apps/web/src/components/layout/app-layout.tsx`.
+  - **Card Dados da Conta (`PATCH /auth/me`):** pré-preenchido com `user`, validação Zod, envio apenas dos campos alterados e revelação suave do campo obrigatório **"Senha atual"** quando o e-mail diferir do atual.
+  - **Card Alterar Senha (`POST /auth/change-password`):** validação Zod (mín. 8 caracteres, confirmação igual, diferente da atual), aviso de revogação das sessões em outros dispositivos e renovação transparente da sessão atual.
+
+### 7.6 Validações da Onda 2
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Produção Web | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `380.73 kB`, `vendor-charts`: `482.25 kB`, CSS: `40.63 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`10/10` arquivos, **`39/39` testes verdes**) |
