@@ -273,3 +273,44 @@ Evoluções implementadas exclusivamente em `apps/web/` consumindo os novos cont
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Produção Web | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `380.73 kB`, `vendor-charts`: `482.25 kB`, CSS: `40.63 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`10/10` arquivos, **`39/39` testes verdes**) |
+
+---
+
+## 8. Atualizações Fase 2 / Onda 3 (Patrimônio, Metas, Lista de Desejos com Semáforo & Calendário Unificado)
+
+Evoluções implementadas exclusivamente em `apps/web/` consumindo todos os endpoints da Seção 8 de `docs/contratos/03_backend_api.md`, preservando a estética Fintech Minimalista (Claro/Escuro), fluidez (`keepPreviousData`), `tabular-nums` e formatação UTC-safe de `"YYYY-MM-DD"`.
+
+### 8.1 Contratos TypeScript, AuthContext & Invalidação Coordenada
+- **`apps/web/src/types/api.ts` e `apps/web/src/lib/format.ts`:**
+  - `UserDto` atualizado com `initialBalanceCents` e `initialBalanceOn`; `DashboardSummaryResponse` atualizado com `netWorth: DashboardNetWorthDto | null`.
+  - Adicionados todos os enums (`GoalType`, `GoalStatus`, `WishlistPriority`, `WishlistStatus`, `WishlistTrafficLight`, `CalendarEventKind`), DTOs, payloads de requisição e dicionários de labels em português.
+- **`apps/web/src/contexts/auth-context.tsx`:**
+  - Exposto `updateInitialBalance(payload)` chamando `PUT /api/v1/auth/me/initial-balance`, atualizando `user` em estado e invalidando `['dashboard']`.
+- **`apps/web/src/lib/query-keys.ts` e `apps/web/src/hooks/use-finance-queries.ts`:**
+  - Adicionadas queries com `placeholderData: keepPreviousData`: `useGoals`, `useGoalsOverview(month)`, `useWishlist(month, filters)` e `useCalendar(month)`.
+  - Adicionadas mutations: `useCreateGoal`, `useUpdateGoal`, `useContributeGoal`, `useDeleteGoal`, `useCreateWishlistItem`, `useUpdateWishlistItem`, `usePurchaseWishlistItem` e `useDeleteWishlistItem`.
+  - **Invalidação coordenada:** `invalidateFinancialQueries` agora invalida conjuntamente `['transactions']`, `['dashboard']`, `['statements']`, `['goals']`, `['wishlist']` e `['calendar']`. Mutações em `goals` invalidam `['goals']` + `['wishlist']`; mutações em `wishlist` invalidam `['wishlist']`.
+
+### 8.2 Patrimônio / Saldo Inicial (`SettingsPage` & `DashboardPage`)
+- **`apps/web/src/pages/settings-page.tsx`:** novo card **Patrimônio & Saldo Inicial** (`PUT /auth/me/initial-balance`) com seletor de natureza (Positivo / 0 ou Negativo `-`), `CurrencyInput` em centavos inteiros, data de referência (`"YYYY-MM-DD"`), prévia formatada e remoção via `ConfirmDialog`.
+- **`apps/web/src/pages/dashboard-page.tsx`:** quando `summary.netWorth !== null`, exibe faixa de **Patrimônio Acumulado (Hoje)** (`currentBalanceCents`), **Confirmado no fim do mês**, **Projetado no fim do mês** (`periodEndProjectedBalanceCents`), base configurada e atalho **"Ajustar"** para `/settings`. Quando `null`, exibe banner discreto convidando a configurar o saldo inicial.
+
+### 8.3 Novas Rotas e Telas da Fase 2
+
+| Rota | Componente | Funcionalidades Implementadas |
+|---|---|---|
+| `/goals` | `GoalsPage` (`apps/web/src/pages/goals-page.tsx`) | Seletor de mês (`useGoalsOverview`), 3 cards mensais (**Meta de Economia**, **Teto de Gastos** com semáforo de barra `<80% / 80-100% / >100%`, e **Saldo Livre Projetado** com atalho para `/wishlist`), suporte a meta padrão vs. override mensal (`replaceExisting`), seção de **Metas Futuras de Longo Prazo** com aporte mensal sugerido e modal de **Aporte / Retirada** (`POST /goals/:id/contribute`). |
+| `/wishlist` | `WishlistPage` (`apps/web/src/pages/wishlist-page.tsx`) | Simulação por mês (`MonthSelector`), filtros de status (`WANTING` padrão, `PURCHASED`, `DISCARDED`, `Todos`) e prioridade, painel de contexto com saldo livre + metas ativas + alerta de `undefinedPendingCount`, cards com **Semáforo Visual** (`GREEN` *"Cabe com folga"*, `YELLOW` *"Margem apertada"*, `RED` *"Estoura a meta"*), impacto mensal para compras parceladas (`1..120`), link externo seguro (`noopener noreferrer`), marcar como comprado (`POST /wishlist/:id/purchase`), descartar/restaurar e CRUD completo. |
+| `/calendar` | `CalendarPage` (`apps/web/src/pages/calendar-page.tsx`) | Resumo mensal (`summary`), legenda visual, grade mensal interativa de 7 colunas (`Dom..Sáb`) construída em aritmética UTC-safe (`Date.UTC`), pills resumidos no desktop + dots coloridos no mobile, indicador de valor a definir, painel lateral/inferior do dia selecionado exibindo `TRANSACTION` (com confirmação rápida via `ConfirmTransactionModal`), `STATEMENT_DUE` e `STATEMENT_CLOSING` (com deep-link para `/cards`), e botão **"+ Novo Evento neste Dia"** abrindo `TransactionModal` pré-preenchido com a data clicada e `status = 'PENDING'`. |
+
+### 8.4 Navegação & Modal Unificado
+- **`apps/web/src/App.tsx` e `apps/web/src/components/layout/app-layout.tsx`:** registradas as rotas protegidas `/calendar`, `/goals` e `/wishlist` e reorganizada a sidebar/drawer na ordem: Dashboard, Movimentações, Calendário, Cartões & Faturas, Metas, Lista de Desejos, Contas, Recorrências, Categorias e Configurações.
+- **`apps/web/src/components/transactions/transaction-modal.tsx`:** adicionadas props opcionais `defaultOccurredOn`, `defaultSettlementOn` e `defaultStatus` para criação contextual a partir do Calendário.
+
+### 8.5 Validações da Fase 2 / Onda 3
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `446.13 kB`, `vendor-charts`: `482.25 kB`, CSS: `49.02 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`12/12` arquivos, **`53/53` testes verdes**) |
