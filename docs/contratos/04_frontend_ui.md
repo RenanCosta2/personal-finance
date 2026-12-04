@@ -314,3 +314,31 @@ Evoluções implementadas exclusivamente em `apps/web/` consumindo todos os endp
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `446.13 kB`, `vendor-charts`: `482.25 kB`, CSS: `49.02 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`12/12` arquivos, **`53/53` testes verdes**) |
+
+---
+
+## 9. Atualizações Onda 4 (Recuperação de Senha & SPA Fallback Cloud)
+
+Evoluções implementadas exclusivamente em `apps/web/src/` consumindo os endpoints da Seção 9 de `docs/contratos/03_backend_api.md`, mantendo o padrão visual minimalista Claro/Escuro e a segurança de sessão em memória.
+
+### 9.1 Tipos, AuthContext & Link no Login
+- **`apps/web/src/types/api.ts`:** adicionados `ForgotPasswordRequest`, `ResetPasswordRequest` e `MessageResponse`.
+- **`apps/web/src/contexts/auth-context.tsx`:** exposto `clearLocalSession()` para limpar o estado `user`, o `accessToken` em memória e o cache do TanStack Query após redefinição de senha sem disparar chamadas extras à API.
+- **`apps/web/src/pages/login-page.tsx`:** adicionado link discreto **"Esqueci minha senha"** apontando para `/forgot-password` alinhado ao rótulo do campo de senha.
+
+### 9.2 Novas Rotas e Telas de Recuperação de Senha
+
+| Rota | Acesso (`App.tsx`) | Componente | Fluxo Implementado |
+|---|---|---|---|
+| `/forgot-password` | `PublicOnlyRoute` | `ForgotPasswordPage` (`apps/web/src/pages/forgot-password-page.tsx`) | Formulário de e-mail validado por Zod submetendo `POST /api/v1/auth/forgot-password` (`skipAuth: true`). Em `200 OK`, exibe estado de confirmação com a mensagem neutra da API (anti-enumeração), aviso de pasta de spam / validade de 30 minutos e botões **"Voltar para o login"** e **"Enviar para outro e-mail"**. Trata `429 RATE_LIMITED` e erros de rede via `getFriendlyErrorMessage`. |
+| `/reset-password` | Rota pública livre (fora de `PublicOnlyRoute`) | `ResetPasswordPage` (`apps/web/src/pages/reset-password-page.tsx`) | Lê `?token=` via `useSearchParams()`. Se ausente ou `< 32` caracteres, exibe estado **"Link inválido ou incompleto"** com CTA **"Solicitar novo link"** (`/forgot-password`). Com token válido no formato, exibe **Nova senha** (8..128 chars) + **Confirmar nova senha** (Zod `.refine`), submete `POST /api/v1/auth/reset-password` (`skipAuth: true, includeCredentials: true`), limpa sessão local (`clearSessionMemory()` + `clearLocalSession()`), exibe `toast.success` e redireciona para `/login` (`replace: true`). Em erro (`400 VALIDATION_ERROR` — expirado/usado/substituído), exibe alerta com atalho **"Solicitar novo link"**. |
+
+> **SPA Fallback Cloud:** por ser uma rota pública acessada diretamente por link de e-mail (`/reset-password?token=...`), o deploy em nuvem (Vercel / Cloudflare Pages) depende do rewrite SPA para `/index.html` (`200`), conforme detalhado em `docs/deploy_cloud.md` e na Seção 5.2 deste contrato.
+
+### 9.3 Validações da Onda 4
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `455.61 kB`, `vendor-charts`: `482.25 kB`, CSS: `49.05 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`55/55` testes verdes**) |
