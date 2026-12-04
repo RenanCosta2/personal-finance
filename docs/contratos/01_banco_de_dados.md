@@ -577,3 +577,44 @@ erDiagram
    - Ao marcar um item como `PURCHASED`, definir `purchasedAt = new Date()` e, caso vinculado a uma transação (`purchasedTransactionId`), validar que a transação pertence ao mesmo `userId` e possui `deletedAt: null` (anti-IDOR).
    - Ao reverter um item de `PURCHASED` para `WANTING` ou `DISCARDED`, **limpar obrigatoriamente `purchasedAt: null`** (exigido por `chk_wishlist_items_purchased_at`) e avaliar desvincular `purchasedTransactionId: null`.
    - Sempre filtrar todas as queries em `financial_goals` e `wishlist_items` por `userId` do JWT e `deletedAt: null`.
+
+
+---
+
+## 8. Evolução Onda 4 (Recuperação de Senha — `password_reset_tokens`)
+
+### 8.1 Migration Aditiva e Model Adicionado
+
+- **Migration:** `apps/api/prisma/migrations/20261204164820_phase3_password_reset_tokens/migration.sql` (100% aditiva; preserva integralmente `20261204121126_init`, `20261204153540_phase2_goals_wishlist_balance`, dados existentes e as 14 categorias de sistema).
+- **Schema:** `apps/api/prisma/schema.prisma` atualizado com o model `PasswordResetToken` (`@@map("password_reset_tokens")`) e relação reversa `passwordResetTokens PasswordResetToken[]` em `User`.
+
+#### Estrutura de `PasswordResetToken` (`password_reset_tokens`)
+
+| Campo Prisma | Coluna PostgreSQL | Tipo / Restrição | Finalidade |
+|---|---|---|---|
+| `id` | `id` | `UUID PK DEFAULT gen_random_uuid()` | Identificador único do registro. |
+| `userId` | `user_id` | `UUID NOT NULL` (`FK → users(id) ON DELETE CASCADE`) | Usuário dono da solicitação de redefinição. |
+| `tokenHash` | `token_hash` | `TEXT NOT NULL UNIQUE` | Hash **SHA-256** do token opaco (jamais armazenar token em texto puro). |
+| `expiresAt` | `expires_at` | `TIMESTAMPTZ(6) NOT NULL` | Expiração curta do token em UTC. |
+| `usedAt` | `used_at` | `TIMESTAMPTZ(6)` (nullable) | Carimbo de uso único; preenchido na confirmação da troca de senha ou na invalidação antecipada. |
+| `ipAddress` | `ip_address` | `VARCHAR(45)` (nullable) | IP de origem da solicitação (IPv4/IPv6). |
+| `userAgent` | `user_agent` | `TEXT` (nullable) | User-Agent da solicitação para auditoria. |
+| `createdAt` | `created_at` | `TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP` | Instante de emissão em UTC. |
+
+### 8.2 `CHECK` Constraint e Índices (`password_reset_tokens`)
+
+- **`CHECK` Constraint:**
+  - `chk_password_reset_tokens_expires_after_created`: `expires_at > created_at` — impede criação de tokens já expirados ou com timestamp inválido.
+- **Índices:**
+  - `password_reset_tokens_token_hash_key`: `UNIQUE (token_hash)` — busca direta O(log n) na validação do token recebido no link.
+  - `idx_password_reset_tokens_user_id`: `(user_id)` — índice padrão de FK.
+  - `idx_password_reset_tokens_expires_at`: `(expires_at)` — limpeza periódica de tokens expirados.
+  - `idx_password_reset_tokens_user_unused`: `(user_id, expires_at) WHERE used_at IS NULL` — índice parcial para localizar/invalidar rapidamente tokens ativos pendentes de um usuário.
+
+### 8.3 Regras de Handoff para o Backend (Onda 4)
+
+1. **Apenas SHA-256 no Banco:** gerar token opaco criptograficamente seguro (`crypto.randomBytes(32).toString('hex')` ou base64url), enviar o token bruto exclusivamente pelo canal de e-mail (Resend) e persistir **apenas** `sha256(token)` em `token_hash`.
+2. **TTL Curto (30 minutos):** definir `expiresAt = new Date(Date.now() + 30 * 60 * 1000)` (sempre estritamente maior que `createdAt` para respeitar `chk_password_reset_tokens_expires_after_created`).
+3. **Invalidação de Tokens Anteriores Não Usados:** ao gerar um novo token de recuperação para o mesmo usuário, invalidar atomicamente em `$transaction` todos os registros anteriores em aberto (`WHERE user_id = :userId AND used_at IS NULL`, marcando `used_at = NOW()` ou removendo-os) antes de inserir o novo registro, aproveitando o índice parcial `idx_password_reset_tokens_user_unused`.
+4. **Uso Único Atômico e Revogação de Sessões:** na confirmação da nova senha (`POST /auth/reset-password`), executar dentro de `prisma.$transaction` um `updateMany` condicional (`WHERE id = :tokenId AND used_at IS NULL AND expires_at > NOW()`, setando `used_at = NOW()`) verificando `count === 1` para eliminar *race conditions* de duplo clique/replay; na mesma transação, atualizar `users.password_hash` (Argon2id), revogar todos os `refresh_tokens` ativos do usuário (`revoked_at = NOW()`) e registrar evento em `audit_logs`.
+5. **Proteção contra Enumeração de E-mail:** o endpoint de solicitação (`POST /auth/forgot-password`) deve retornar sempre a mesma resposta neutra (`200`/`202`) independentemente de o e-mail existir ou estar ativo.
