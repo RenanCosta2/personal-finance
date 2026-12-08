@@ -382,3 +382,43 @@ Evoluções implementadas exclusivamente em `apps/web/` transformando a experiê
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `479.75 kB`, `vendor-charts`: `482.25 kB`, CSS: `58.65 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`55/55` testes verdes**) |
+
+---
+
+## 11. Edição de Parcelamentos, Fix de Categoria na Edição & UX Cartão × Conta
+
+Evoluções implementadas exclusivamente em `apps/web/` consumindo a Seção 10 de `docs/contratos/03_backend_api.md`, preservando a estética Fintech Minimalista (Claro/Escuro via Design Tokens) e a responsividade Desktop + Mobile Bottom Sheet.
+
+### 11.1 Fix de Categoria Resetando para "Alimentação" na Edição
+- **`apps/web/src/components/transactions/transaction-modal.tsx`:**
+  - Corrigida a condição de corrida entre a hidratação inicial (`setCategoryId(transaction.categoryId)`) e o efeito de fallback de categoria ao abrir o modal em modo edição.
+  - Em modo edição, `categoryId` preserva sempre `transaction.categoryId` sem ser sobrescrito enquanto `categoriesQuery` recarrega ou alterna entre `EXPENSE` e `INCOME`.
+  - O fallback para `categories[0].id` ocorre apenas em criação (`!isEditing`) com categorias já carregadas para o `type` atual, ou após alteração manual de `type` pelo usuário (`typeChangedByUserRef`) quando a categoria anterior não pertence mais ao novo tipo.
+  - Adicionada opção `<option>` de fallback (usando `transaction.category.name` ou categoria da parcela ativa no grupo) caso a categoria original esteja arquivada ou fora da lista ativa, evitando perda silenciosa.
+
+### 11.2 UX Cartão de Crédito × Conta Bancária (Herança Automática)
+- **`apps/web/src/components/transactions/transaction-modal.tsx`:**
+  - **Fluxo Simples (criação e edição individual):**
+    - Quando `paymentMethod === 'CREDIT'`: exibe **Cartão de Crédito** (obrigatório), auto-seleciona o primeiro cartão ativo disponível quando `creditCardId` está vazio, **oculta** o dropdown redundante de `Conta Bancária (opcional)` e exibe hint discreto com a conta padrão vinculada ao cartão selecionado (`Conta vinculada ao cartão: <Nome> (herdada automaticamente)`). No submit de criação, omite `accountId` para herança automática na API; na edição, envia `accountId: selectedCard?.accountId ?? null` mantendo consistência ao trocar forma de pagamento ou cartão.
+    - Quando `paymentMethod !== 'CREDIT'`: exibe exclusivamente **Conta Bancária (opcional)** e oculta o seletor de Cartão de Crédito, mantendo no hint de Forma de Pagamento que `Cartão de Crédito` vincula a movimentação a um cartão e sua fatura.
+  - **Fluxo Compra Parcelada (criação e edição de grupo):** exibe o mesmo hint informativo da conta padrão vinculada ao cartão selecionado.
+
+### 11.3 Edição Completa de Grupos de Parcelamento (`GET/PATCH /api/v1/installment-groups/:id`)
+- **Tipos (`apps/web/src/types/api.ts`):** adicionados `InstallmentGroupDetailDto` e `UpdateInstallmentGroupRequest`.
+- **Cache & Hooks (`apps/web/src/lib/query-keys.ts` e `apps/web/src/hooks/use-finance-queries.ts`):**
+  - Registrado `queryKeys.installmentGroups` (`all` e `detail(id)`) incluído em `invalidateFinancialQueries`.
+  - Criados `useInstallmentGroup(installmentGroupId, enabled)` (`GET /installment-groups/:id`) e `useUpdateInstallmentGroup()` (`PATCH /installment-groups/:id` com invalidação coordenada).
+- **UX no `TransactionModal` (`apps/web/src/components/transactions/transaction-modal.tsx`):**
+  - Ao editar uma transação com `installmentGroupId !== null`, exibe seletor responsivo de escopo no topo do modal:
+    1. **Todo o parcelamento** (padrão — recalcula todas as parcelas e faturas via `PATCH /installment-groups/:id`).
+    2. **Apenas esta parcela** (edita somente `Parcela N/X` via `PATCH /transactions/:id`).
+  - No modo **Todo o parcelamento**, carrega os dados via `useInstallmentGroup` (com skeleton de carregamento e fallback de erro com retry), exibe prévia em tempo real (`calculateInstallmentSplit`) mantendo o número de parcelas como informativo (`readOnly`/`disabled`), envia apenas os campos efetivamente alterados e trata erros (`409 CONFLICT` etc.) via `getFriendlyErrorMessage`.
+  - **Trava contábil (`hasPaidStatement === true`):** exibe banner de alerta âmbar explicativo, desabilita `purchaseOn`, `creditCardId` e `totalAmountCents` e garante que esses campos nunca sejam enviados no payload `PATCH`, mantendo editáveis `description`, `categoryId`, `status` e `notes`.
+
+### 11.4 Validações da Etapa 2
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `493.48 kB`, `vendor-charts`: `482.25 kB`, CSS: `58.87 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`59/59` testes verdes**) |
