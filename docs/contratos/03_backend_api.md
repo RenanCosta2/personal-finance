@@ -1382,3 +1382,81 @@ Valida o token único recebido no link, redefine a senha com **Argon2id**, conso
 | Testes Unitários | `npm test` | **37/37 aprovados** |
 | Testes de Integração (PostgreSQL real) | `npm test` | **18/18 aprovados** (16 anteriores + 2 da Onda 4: anti-enumeração, invalidação de token anterior, uso único, revogação de sessões e login com nova senha) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 10. Edição de Grupos de Parcelamento (`GET/PATCH /api/v1/installment-groups/:id`)
+
+### 10.1 Herança Automática de Conta Padrão do Cartão no Crédito
+- Em **`POST /api/v1/transactions`**: quando `paymentMethod === "CREDIT"` e `accountId` não for informado (`undefined`), a API herda automaticamente `creditCard.accountId ?? null`.
+- Em **`POST /api/v1/transactions/installments`** (e em alterações estruturais de `PATCH /api/v1/installment-groups/:id`): cada parcela recebe automaticamente `accountId = creditCard.accountId ?? null`.
+
+### 10.2 `GET /api/v1/installment-groups/:id` (Autenticado)
+Retorna os metadados do grupo de parcelamento, todas as parcelas ativas (`deletedAt: null`) ordenadas por `installmentNumber` asc e o indicador `hasPaidStatement` (`true` se qualquer parcela ativa não-cancelada estiver vinculada a uma fatura com `status === "PAID"`).
+
+- **Response `200 OK`:**
+```json
+{
+  "data": {
+    "installmentGroup": {
+      "id": "e1111111-2222-3333-4444-555555555555",
+      "description": "Cadeira Gamer",
+      "totalAmountCents": 30000,
+      "totalInstallments": 3,
+      "currency": "BRL",
+      "purchaseOn": "2026-05-05",
+      "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+      "createdAt": "2026-05-05T14:20:00.000Z",
+      "updatedAt": "2026-05-05T14:20:00.000Z"
+    },
+    "transactions": [ /* TransactionDto[] ordenadas por installmentNumber asc */ ],
+    "hasPaidStatement": false
+  }
+}
+```
+- **Anti-IDOR:** retorna `404 NOT_FOUND` se o grupo não existir ou pertencer a outro usuário.
+
+### 10.3 `PATCH /api/v1/installment-groups/:id` (Autenticado)
+Atualiza atomicamente todo o parcelamento (em `prisma.$transaction` com criação de faturas em lote via `ensureStatementsForCardBatch` e atualização O(1) das parcelas).
+
+- **Request JSON (todos os campos opcionais; exige pelo menos 1 campo):**
+```json
+{
+  "description": "Cadeira Gamer Corrigida",
+  "categoryId": "c1111111-2222-3333-4444-555555555555",
+  "notes": "Garantia estendida",
+  "purchaseOn": "2026-05-15",
+  "creditCardId": "a2c8d3e4-1111-4444-8888-222233334444",
+  "totalAmountCents": 10000,
+  "status": "CONFIRMED"
+}
+```
+- **Comportamento por Tipo de Edição:**
+  - **Não-estrutural (`description`, `categoryId`, `notes`, `status`):** sempre permitida mesmo se houver fatura paga; atualiza o grupo e todas as parcelas ativas não-canceladas em um único `updateMany`.
+  - **Estrutural (`purchaseOn`, `creditCardId`, `totalAmountCents`):** recalcula as faturas do cartão alvo para `1..totalInstallments`, realoca cada parcela ativa pelo seu `installmentNumber` (atualizando `occurredOn`, `settlementOn`, `statementId`, `creditCardId`, `accountId` padrão do cartão e a nova divisão exata em centavos via `splitInstallments`).
+- **Response `200 OK`:** mesmo formato de `GET /api/v1/installment-groups/:id` (`{ data: { installmentGroup, transactions, hasPaidStatement } }`).
+- **Response `409 CONFLICT` (Trava Contábil de Fatura Paga):**
+```json
+{
+  "error": {
+    "code": "CONFLICT",
+    "message": "Não é possível alterar data, cartão ou valor de um parcelamento que já possui fatura paga. Você ainda pode editar descrição, categoria ou observações.",
+    "details": []
+  }
+}
+```
+
+### 10.4 Notas de Handoff para o Frontend
+1. Ao clicar em **Editar** sobre uma transação com `installmentGroupId !== null`, oferecer ao usuário a opção de editar **o parcelamento inteiro** (`GET` + `PATCH /api/v1/installment-groups/:id`) ou apenas aquela parcela individual (`PATCH /api/v1/transactions/:id`).
+2. Quando `hasPaidStatement === true` no retorno de `GET /api/v1/installment-groups/:id`, desabilitar os campos `purchaseOn`, `creditCardId` e `totalAmountCents` no formulário exibindo um aviso explicativo, mantendo `description`, `categoryId`, `notes` e `status` editáveis.
+3. Após concluir `PATCH /api/v1/installment-groups/:id`, invalidar as queries `['transactions']`, `['dashboard']`, `['statements']`, `['calendar']` e `['goals']`.
+
+### 10.5 Resultado das Validações Executadas (Etapa 1 — Edição de Parcelamentos)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **37/37 aprovados** |
+| Testes de Integração (PostgreSQL real) | `npm test` | **22/22 aprovados** (19 anteriores + 3 novos: herança `accountId` + `GET /installment-groups/:id` anti-IDOR, recálculo estrutural em `PATCH`, trava contábil `409` vs edição não-estrutural `200`) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
