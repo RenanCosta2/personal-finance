@@ -9,6 +9,7 @@ import {
   installmentGroupIdParamsSchema,
   listTransactionsQuerySchema,
   transactionIdParamsSchema,
+  updateInstallmentGroupBodySchema,
   updateTransactionBodySchema,
 } from './transactions.schemas.js';
 import {
@@ -18,8 +19,10 @@ import {
   createTransaction,
   deleteInstallmentGroup,
   deleteTransaction,
+  getInstallmentGroupById,
   getTransactionById,
   listTransactions,
+  updateInstallmentGroup,
   updateTransaction,
 } from './transactions.service.js';
 
@@ -231,6 +234,44 @@ export async function installmentGroupsRoutes(
   app: FastifyInstance,
 ): Promise<void> {
   app.addHook('preHandler', app.authenticate);
+
+  app.get(
+    '/:id',
+    {
+      schema: {
+        tags: ['Transactions'],
+        summary: 'Obter detalhes de um grupo de parcelamento e suas parcelas',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const params = parseWithZod(installmentGroupIdParamsSchema, request.params);
+      const data = await getInstallmentGroupById(request.user.sub, params.id);
+      return reply.status(200).send({ data });
+    },
+  );
+
+  app.patch(
+    '/:id',
+    {
+      schema: {
+        tags: ['Transactions'],
+        summary: 'Atualizar grupo de parcelamento com recálculo atômico de faturas',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const params = parseWithZod(installmentGroupIdParamsSchema, request.params);
+      const body = parseWithZod(updateInstallmentGroupBodySchema, request.body);
+      const data = await updateInstallmentGroup(
+        request.user.sub,
+        params.id,
+        body,
+        extractAuditContext(request),
+      );
+      return reply.status(200).send({ data });
+    },
+  );
 
   app.delete(
     '/:id',

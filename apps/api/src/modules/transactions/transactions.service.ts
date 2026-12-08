@@ -1,4 +1,4 @@
-import type { InstallmentGroup, Prisma } from '@prisma/client';
+import { Prisma, type InstallmentGroup } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { createAuditLog, type AuditContext } from '../../lib/audit.js';
 import {
@@ -39,6 +39,7 @@ import type {
   CreateInstallmentsBody,
   CreateTransactionBody,
   ListTransactionsQuery,
+  UpdateInstallmentGroupBody,
   UpdateTransactionBody,
 } from './transactions.schemas.js';
 
@@ -57,6 +58,12 @@ export interface InstallmentGroupDto {
 export interface CreateInstallmentsResultDto {
   installmentGroup: InstallmentGroupDto;
   transactions: TransactionDto[];
+}
+
+export interface InstallmentGroupDetailDto {
+  installmentGroup: InstallmentGroupDto;
+  transactions: TransactionDto[];
+  hasPaidStatement: boolean;
 }
 
 export interface TransactionsSummaryDto {
@@ -404,6 +411,13 @@ export async function createTransaction(
         : occurredOnDate;
     }
 
+    const resolvedAccountId =
+      input.accountId !== undefined
+        ? input.accountId
+        : input.paymentMethod === 'CREDIT' && creditCard
+          ? (creditCard.accountId ?? null)
+          : null;
+
     const record = await tx.transaction.create({
       data: {
         userId,
@@ -416,7 +430,7 @@ export async function createTransaction(
         settlementOn: settlementOnDate,
         paymentMethod: input.paymentMethod,
         categoryId: input.categoryId,
-        accountId: input.accountId ?? null,
+        accountId: resolvedAccountId,
         creditCardId: creditCard ? creditCard.id : null,
         statementId,
       },
@@ -510,6 +524,7 @@ export async function createInstallmentPurchase(
           settlementOn: statement.dueOn,
           paymentMethod: 'CREDIT' as const,
           categoryId: input.categoryId,
+          accountId: creditCard.accountId ?? null,
           creditCardId: creditCard.id,
           statementId: statement.id,
           installmentGroupId: group.id,
@@ -842,6 +857,339 @@ export async function deleteTransaction(
     maxWait: 10_000,
     timeout: 15_000,
   });
+}
+
+export async function getInstallmentGroupById(
+  userId: string,
+  installmentGroupId: string,
+): Promise<InstallmentGroupDetailDto> {
+  const group = await prisma.installmentGroup.findFirst({
+    where: {
+      id: installmentGroupId,
+      userId,
+    },
+  });
+
+  if (!group) {
+    throw notFound('Grupo de parcelamento não encontrado.');
+  }
+
+  const transactions = await prisma.transaction.findMany({
+    where: {
+      installmentGroupId: group.id,
+      userId,
+      deletedAt: null,
+    },
+    include: {
+      ...transactionSummaryInclude,
+      statement: {
+        select: {
+          id: true,
+          status: true,
+        },
+      },
+    },
+    orderBy: [{ installmentNumber: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  const hasPaidStatement = transactions.some(
+    (t) => t.status !== 'CANCELLED' && t.statement?.status === 'PAID',
+  );
+
+  return {
+    installmentGroup: toInstallmentGroupDto(group),
+    transactions: transactions.map(toTransactionDto),
+    hasPaidStatement,
+  };
+}
+
+export async function updateInstallmentGroup(
+  userId: string,
+  installmentGroupId: string,
+  input: UpdateInstallmentGroupBody,
+  context: AuditContext,
+): Promise<InstallmentGroupDetailDto> {
+  const group = await prisma.installmentGroup.findFirst({
+    where: {
+      id: installmentGroupId,
+      userId,
+    },
+  });
+
+  if (!group) {
+    throw notFound('Grupo de parcelamento não encontrado.');
+  }
+
+  const activeInstallments = await prisma.transaction.findMany({
+    where: {
+      installmentGroupId: group.id,
+      userId,
+      deletedAt: null,
+      status: { not: 'CANCELLED' },
+    },
+    include: {
+      ...transactionSummaryInclude,
+      statement: {
+        select: {
+          id: true,
+          status: true,
+        },
+      },
+    },
+    orderBy: [{ installmentNumber: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  if (activeInstallments.length === 0) {
+    throw notFound(
+      'Nenhuma parcela ativa encontrada para este grupo de parcelamento.',
+    );
+  }
+
+  if (input.categoryId !== undefined) {
+    await assertCategoryAccess(prisma, userId, input.categoryId);
+  }
+
+  const existingPurchaseOnIso = formatUtcDateToIso(group.purchaseOn);
+  const nextPurchaseOnIso = input.purchaseOn ?? existingPurchaseOnIso;
+  const purchaseOnChanged = nextPurchaseOnIso !== existingPurchaseOnIso;
+
+  const creditCardChanged =
+    input.creditCardId !== undefined &&
+    input.creditCardId !== group.creditCardId;
+
+  const nextTotalAmountCents =
+    input.totalAmountCents !== undefined
+      ? toBigIntCents(input.totalAmountCents)
+      : group.totalAmountCents;
+  const totalAmountChanged = nextTotalAmountCents !== group.totalAmountCents;
+
+  const isStructuralChange =
+    purchaseOnChanged || creditCardChanged || totalAmountChanged;
+
+  const hasPaidStatement = activeInstallments.some(
+    (t) => t.statement?.status === 'PAID',
+  );
+
+  if (isStructuralChange && hasPaidStatement) {
+    throw conflict(
+      'Não é possível alterar data, cartão ou valor de um parcelamento que já possui fatura paga. Você ainda pode editar descrição, categoria ou observações.',
+    );
+  }
+
+  const targetCreditCardId = input.creditCardId ?? group.creditCardId;
+  let targetCard: Awaited<ReturnType<typeof assertCreditCardOwnership>> | null =
+    null;
+
+  if (isStructuralChange) {
+    if (!targetCreditCardId) {
+      throw validationError(
+        'Cartão de crédito é obrigatório para recalcular o parcelamento.',
+      );
+    }
+    targetCard = await assertCreditCardOwnership(
+      prisma,
+      userId,
+      targetCreditCardId,
+    );
+  } else if (input.creditCardId !== undefined) {
+    await assertCreditCardOwnership(prisma, userId, input.creditCardId);
+  }
+
+  const recalculatedAmounts = totalAmountChanged
+    ? splitInstallments(nextTotalAmountCents, group.totalInstallments)
+    : null;
+
+  const nextDescription = input.description ?? group.description;
+  const nextPurchaseDate = parseIsoDateToUtc(nextPurchaseOnIso);
+
+  const result = await prisma.$transaction(
+    async (tx) => {
+      let updatedGroup = group;
+
+      if (!isStructuralChange) {
+        if (input.description !== undefined) {
+          updatedGroup = await tx.installmentGroup.update({
+            where: { id: group.id },
+            data: { description: nextDescription },
+          });
+        }
+
+        await tx.transaction.updateMany({
+          where: {
+            installmentGroupId: group.id,
+            userId,
+            deletedAt: null,
+            status: { not: 'CANCELLED' },
+          },
+          data: {
+            ...(input.description !== undefined
+              ? { description: input.description }
+              : {}),
+            ...(input.categoryId !== undefined
+              ? { categoryId: input.categoryId }
+              : {}),
+            ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            ...(input.status !== undefined ? { status: input.status } : {}),
+          },
+        });
+      } else {
+        const card = targetCard!;
+        const periods = calculateInstallmentStatementPeriods(
+          nextPurchaseOnIso,
+          card.closingDay,
+          card.dueDay,
+          group.totalInstallments,
+        );
+
+        const statementsMap = await ensureStatementsForCardBatch(
+          tx,
+          userId,
+          card.id,
+          periods,
+        );
+
+        updatedGroup = await tx.installmentGroup.update({
+          where: { id: group.id },
+          data: {
+            description: nextDescription,
+            purchaseOn: nextPurchaseDate,
+            creditCardId: card.id,
+            totalAmountCents: nextTotalAmountCents,
+          },
+        });
+
+        const valueRows = activeInstallments.map((installment) => {
+          const index = (installment.installmentNumber ?? 1) - 1;
+          const period = periods[index];
+          if (!period) {
+            throw validationError(
+              `Parcela ${installment.installmentNumber ?? index + 1} fora do intervalo do parcelamento.`,
+            );
+          }
+
+          const periodKey = buildStatementPeriodKey(
+            period.referenceYear,
+            period.referenceMonth,
+          );
+          const statement = statementsMap.get(periodKey);
+          if (!statement) {
+            throw new Error(
+              `Fatura ${periodKey} não encontrada após criação em lote.`,
+            );
+          }
+
+          const nextAmount = recalculatedAmounts
+            ? recalculatedAmounts[index]!
+            : installment.amountCents!;
+          const nextCategoryId = input.categoryId ?? installment.categoryId;
+          const nextNotes =
+            input.notes !== undefined ? input.notes : installment.notes;
+          const nextStatus = input.status ?? installment.status;
+          const nextAccountId = card.accountId ?? null;
+
+          return Prisma.sql`(
+            ${installment.id}::uuid,
+            ${nextPurchaseOnIso}::date,
+            ${formatUtcDateToIso(statement.dueOn)}::date,
+            ${statement.id}::uuid,
+            ${card.id}::uuid,
+            ${nextAccountId}::uuid,
+            ${nextAmount}::bigint,
+            ${nextDescription}::varchar(255),
+            ${nextCategoryId}::uuid,
+            ${nextNotes}::text,
+            ${nextStatus}::transaction_status
+          )`;
+        });
+
+        await tx.$executeRaw`
+          UPDATE transactions AS t
+          SET
+            occurred_on = v.occurred_on,
+            settlement_on = v.settlement_on,
+            statement_id = v.statement_id,
+            credit_card_id = v.credit_card_id,
+            account_id = v.account_id,
+            amount_cents = v.amount_cents,
+            description = v.description,
+            category_id = v.category_id,
+            notes = v.notes,
+            status = v.status,
+            updated_at = NOW()
+          FROM (VALUES ${Prisma.join(valueRows)}) AS v(
+            id,
+            occurred_on,
+            settlement_on,
+            statement_id,
+            credit_card_id,
+            account_id,
+            amount_cents,
+            description,
+            category_id,
+            notes,
+            status
+          )
+          WHERE t.id = v.id
+            AND t.user_id = ${userId}::uuid
+            AND t.deleted_at IS NULL
+        `;
+      }
+
+      const updatedTransactions = await tx.transaction.findMany({
+        where: {
+          installmentGroupId: group.id,
+          userId,
+          deletedAt: null,
+        },
+        include: {
+          ...transactionSummaryInclude,
+          statement: {
+            select: {
+              id: true,
+              status: true,
+            },
+          },
+        },
+        orderBy: [{ installmentNumber: 'asc' }, { createdAt: 'asc' }],
+      });
+
+      await createAuditLog(tx, {
+        userId,
+        entityType: 'INSTALLMENT_GROUP',
+        entityId: group.id,
+        action: 'UPDATE',
+        oldValues: {
+          installmentGroup: toInstallmentGroupDto(group),
+          activeInstallmentsCount: activeInstallments.length,
+        },
+        newValues: {
+          installmentGroup: toInstallmentGroupDto(updatedGroup),
+          updatedFields: Object.keys(input),
+          structuralRecalculation: isStructuralChange,
+        },
+        context,
+      });
+
+      return {
+        group: updatedGroup,
+        transactions: updatedTransactions,
+      };
+    },
+    {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
+  );
+
+  const updatedHasPaidStatement = result.transactions.some(
+    (t) => t.status !== 'CANCELLED' && t.statement?.status === 'PAID',
+  );
+
+  return {
+    installmentGroup: toInstallmentGroupDto(result.group),
+    transactions: result.transactions.map(toTransactionDto),
+    hasPaidStatement: updatedHasPaidStatement,
+  };
 }
 
 export async function deleteInstallmentGroup(
