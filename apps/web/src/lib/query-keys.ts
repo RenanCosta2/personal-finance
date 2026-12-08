@@ -83,6 +83,10 @@ export const queryKeys = {
       ['transactions', 'list', serializeTransactionsParams(params)] as const,
     detail: (id: string) => ['transactions', 'detail', id] as const,
   },
+  installmentGroups: {
+    all: ['installment-groups'] as const,
+    detail: (id: string) => ['installment-groups', 'detail', id] as const,
+  },
   statements: {
     all: ['statements'] as const,
     byCard: (creditCardId: string, year?: number) =>
@@ -125,6 +129,7 @@ export const queryKeys = {
 export async function invalidateFinancialQueries(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.installmentGroups.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statements.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.goals.all }),

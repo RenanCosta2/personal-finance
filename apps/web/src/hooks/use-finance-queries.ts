@@ -42,6 +42,7 @@ import type {
   DateMode,
   FinancialGoalDto,
   GoalsOverviewResponse,
+  InstallmentGroupDetailDto,
   ListGoalsParams,
   ListTransactionsParams,
   ListWishlistParams,
@@ -56,6 +57,7 @@ import type {
   UpdateCategoryRequest,
   UpdateCreditCardRequest,
   UpdateGoalRequest,
+  UpdateInstallmentGroupRequest,
   UpdateRecurrenceRequest,
   UpdateTransactionRequest,
   UpdateWishlistRequest,
@@ -168,6 +170,22 @@ export function useStatementDetail(statementId: string | null) {
     queryFn: async () => {
       const res = await apiRequest<DataResponse<StatementDetailDto>>(
         `/statements/${statementId}`,
+      );
+      return res.data;
+    },
+  });
+}
+
+export function useInstallmentGroup(
+  installmentGroupId: string | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.installmentGroups.detail(installmentGroupId ?? 'none'),
+    enabled: Boolean(installmentGroupId) && enabled,
+    queryFn: async () => {
+      const res = await apiRequest<DataResponse<InstallmentGroupDetailDto>>(
+        `/installment-groups/${installmentGroupId}`,
       );
       return res.data;
     },
@@ -385,6 +403,31 @@ export function useDeleteInstallmentGroup() {
   return useMutation({
     mutationFn: async (groupId: string) => {
       await apiRequest<void>(`/installment-groups/${groupId}`, { method: 'DELETE' });
+    },
+    onSuccess: async () => {
+      await invalidateFinancialQueries(queryClient);
+    },
+  });
+}
+
+export function useUpdateInstallmentGroup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: UpdateInstallmentGroupRequest;
+    }) => {
+      const res = await apiRequest<DataResponse<InstallmentGroupDetailDto>>(
+        `/installment-groups/${id}`,
+        {
+          method: 'PATCH',
+          body: payload,
+        },
+      );
+      return res.data;
     },
     onSuccess: async () => {
       await invalidateFinancialQueries(queryClient);

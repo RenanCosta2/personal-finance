@@ -387,6 +387,22 @@ export interface CreateInstallmentsResponse {
   transactions: TransactionDto[];
 }
 
+export interface InstallmentGroupDetailDto {
+  installmentGroup: InstallmentGroupDto;
+  transactions: TransactionDto[];
+  hasPaidStatement: boolean;
+}
+
+export interface UpdateInstallmentGroupRequest {
+  description?: string;
+  categoryId?: string;
+  notes?: string | null;
+  purchaseOn?: string;
+  creditCardId?: string;
+  totalAmountCents?: number;
+  status?: 'CONFIRMED' | 'PENDING';
+}
+
 export interface ConfirmTransactionRequest {
   amountCents?: number;
   settlementOn?: string;
