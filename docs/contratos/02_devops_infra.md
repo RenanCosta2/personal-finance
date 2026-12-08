@@ -84,7 +84,7 @@ financas_pessoais/
 | `NODE_ENV` | `apps/api/.env` | Não (default `development`) | `development` | `production` (definido também no `Dockerfile`). |
 | `HOST` | `apps/api/.env` | Não (default `0.0.0.0`) | `0.0.0.0` | `0.0.0.0` (exigido em containers Render/Railway/Fly.io). |
 | `PORT` | `apps/api/.env` | Não (default `3333`) | `3333` | Porta injetada pela plataforma ou `3333`. |
-| `DATABASE_URL` | `apps/api/.env` | **Sim** | `postgresql://postgres:postgres@localhost:5432/financas_pessoais?schema=public` | **Supabase:** pooler PgBouncer porta `6543` (`?pgbouncer=true&connection_limit=1&sslmode=require`). **Neon:** endpoint `-pooler` + `?sslmode=require`. |
+| `DATABASE_URL` | `apps/api/.env` | **Sim** | `postgresql://postgres:postgres@localhost:5432/financas_pessoais?schema=public` | **Supabase:** pooler PgBouncer porta `6543` (`?pgbouncer=true&connection_limit=5&sslmode=require` para containers Docker contínuos; `connection_limit=1` aplica-se apenas a funções Serverless). **Neon:** endpoint `-pooler` + `?sslmode=require`. |
 | `DIRECT_URL` | `apps/api/.env` | **Sim** | `postgresql://postgres:postgres@localhost:5432/financas_pessoais?schema=public` | **Supabase:** conexão direta Session mode porta `5432` (`?sslmode=require`). **Neon:** endpoint direto sem `-pooler` + `?sslmode=require`. Usada pelo Prisma Migrate. |
 | `JWT_ACCESS_SECRET` | `apps/api/.env` | **Sim** (mín. 32 chars) | Placeholder dev (`>= 32` chars) | **Obrigatório gerar segredo único** com mínimo 32 bytes randômicos (`openssl rand -hex 32`). |
 | `JWT_ACCESS_TTL` | `apps/api/.env` | Não (default `15m`) | `15m` | Manter vida curta (`15m`). |

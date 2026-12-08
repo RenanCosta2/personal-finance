@@ -9,9 +9,9 @@
 ### 1.1 Criando o Banco e Obtendo as URLs
 1. Crie um projeto no **Supabase** (região recomendada: `sa-east-1` — São Paulo) ou **Neon**.
 2. Em **Project Settings → Database → Connection String**, obtenha **duas** strings distintas:
-   - **`DATABASE_URL` (Transaction Pooler / PgBouncer — porta `6543` no Supabase):** usada pela API em runtime.
+   - **`DATABASE_URL` (Transaction Pooler / PgBouncer — porta `6543` no Supabase):** usada pela API em runtime. Para containers Docker contínuos (Render/Railway/Fly.io), use `connection_limit=5` (`connection_limit=1` aplica-se apenas a funções Serverless como AWS Lambda/Vercel Functions e pode causar esgotamento do pool `P2024` em servidores persistentes).
      ```env
-     DATABASE_URL="postgresql://postgres.<project-ref>:<SENHA>@aws-0-sa-east-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=1&sslmode=require"
+     DATABASE_URL="postgresql://postgres.<project-ref>:<SENHA>@aws-0-sa-east-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5&sslmode=require"
      ```
    - **`DIRECT_URL` (Session / Conexão Direta — porta `5432` no Supabase):** usada exclusivamente pelo Prisma Migrate (`DDL`).
      ```env
@@ -75,7 +75,7 @@ openssl rand -hex 32   # -> COOKIE_SECRET
 | `NODE_ENV` | Sim | `production` | Definido também no `Dockerfile`. Desativa `/docs` em produção e ativa `Secure` no cookie e CSP do Helmet. |
 | `HOST` | Não | `0.0.0.0` | Exigido por containers cloud. |
 | `PORT` | Não | `3333` | Render/Railway/Fly podem injetar `PORT` automaticamente; a API respeita `process.env.PORT`. |
-| `DATABASE_URL` | **Sim** | `postgresql://...?pgbouncer=true&connection_limit=1&sslmode=require` | Pooler (porta `6543` no Supabase). |
+| `DATABASE_URL` | **Sim** | `postgresql://...?pgbouncer=true&connection_limit=5&sslmode=require` | Pooler (porta `6543` no Supabase). Use `connection_limit=5` em containers persistentes (`connection_limit=1` é apenas para Serverless). |
 | `DIRECT_URL` | **Sim** | `postgresql://...:5432/postgres?sslmode=require` | Conexão direta para migrations. |
 | `JWT_ACCESS_SECRET` | **Sim** | *(64 chars hex)* | Segredo único gerado via `openssl rand -hex 32`. |
 | `JWT_ACCESS_TTL` | Não | `15m` | Manter vida curta. |
