@@ -1460,3 +1460,59 @@ Atualiza atomicamente todo o parcelamento (em `prisma.$transaction` com criaçã
 | Testes Unitários | `npm test` | **37/37 aprovados** |
 | Testes de Integração (PostgreSQL real) | `npm test` | **22/22 aprovados** (19 anteriores + 3 novos: herança `accountId` + `GET /installment-groups/:id` anti-IDOR, recálculo estrutural em `PATCH`, trava contábil `409` vs edição não-estrutural `200`) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 11. Sincronização de Movimentações ao Excluir e Editar Recorrências
+
+### 11.1 Herança Automática de Conta Padrão do Cartão no Crédito
+- Em **`POST /api/v1/recurrences`** e **`PATCH /api/v1/recurrences/:id`**: quando `paymentMethod === "CREDIT"` e `accountId` não for informado (`undefined`), a regra herda automaticamente `creditCard.accountId ?? null` (propagado também às movimentações materializadas).
+
+### 11.2 Exclusão de Recorrência com Sincronização (`DELETE /api/v1/recurrences/:id`)
+Faz soft delete da regra (`deletedAt = now`, `isActive = false`) e sincroniza as movimentações geradas pela regra dentro de uma única transação atômica, **sempre protegendo** transações vinculadas a faturas com `status === "PAID"`.
+
+- **Query Params:**
+  - `deleteTransactions`: `"PENDING_ONLY"` *(default)* | `"ALL"` | `"NONE"`
+    - `"PENDING_ONLY"`: soft delete apenas nas movimentações `PENDING` da regra que não estejam em fatura `PAID`; preserva todas as `CONFIRMED`.
+    - `"ALL"`: soft delete em todas as movimentações ativas (`PENDING` e `CONFIRMED`) da regra que não estejam em fatura `PAID`; protege e contabiliza em `preservedPaidTransactionsCount` as que estiverem em fatura `PAID`.
+    - `"NONE"`: remove apenas a regra e mantém todas as movimentações já geradas.
+- **Response `200 OK`:**
+```json
+{
+  "data": {
+    "deletedRecurrenceId": "d1111111-2222-3333-4444-555555555555",
+    "deleteTransactions": "PENDING_ONLY",
+    "deletedTransactionsCount": 2,
+    "preservedPaidTransactionsCount": 0
+  }
+}
+```
+
+### 11.3 Edição / Pausa de Recorrência com Sincronização (`PATCH /api/v1/recurrences/:id`)
+Preserva **sempre** transações `CONFIRMED` e transações em fatura `PAID`. Aceita novo campo opcional no body:
+- `syncPending`: `boolean` (default `true`). Quando `true`:
+  - **Caso A — Pausa (`isActive: true -> false`):** faz soft delete nas movimentações `PENDING` não-pagas da regra (`deletedPendingCount`).
+  - **Caso B — Alteração de agenda/pagamento/cartão (`frequency`, `intervalValue`, `intervalUnit`, `startOn`, `endOn`, `dayOfMonth`, `paymentMethod`, `creditCardId`) ou reativação (`isActive: false -> true`):** faz soft delete nas `PENDING` não-pagas e rematerializa atomicamente a regra até `max(fimDoMêsAtualUTC, maiorRecurrenceOccurrenceOnAnterior)` limitado a +12 meses (`deletedPendingCount` + `recreatedPendingCount`), sem duplicar datas `CONFIRMED`.
+  - **Caso C — Alteração apenas de metadados/valor (`type`, `description`, `defaultAmountCents`, `isAmountUndefined`, `categoryId`, `accountId`):** atualiza em lote todas as `PENDING` não-pagas (`updatedPendingCount`).
+
+- **Response `200 OK` (100% retrocompatível):**
+```json
+{
+  "data": { /* RecurrenceRuleDto atualizado */ },
+  "sync": {
+    "updatedPendingCount": 2,
+    "deletedPendingCount": 0,
+    "recreatedPendingCount": 0
+  }
+}
+```
+
+### 11.4 Resultado das Validações Executadas (Sincronização de Recorrências)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **37/37 aprovados** |
+| Testes de Integração (PostgreSQL real) | `npm test` | **26/26 aprovados** (22 anteriores + 4 novos: `DELETE` `PENDING_ONLY`/`ALL` com proteção `PAID`/`NONE` + herança `accountId`, e `PATCH` sincronizando metadados, agenda e pausa) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
