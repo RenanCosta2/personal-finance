@@ -422,3 +422,38 @@ Evoluções implementadas exclusivamente em `apps/web/` consumindo a Seção 10 
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `493.48 kB`, `vendor-charts`: `482.25 kB`, CSS: `58.87 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`59/59` testes verdes**) |
+
+---
+
+## 12. Sincronização de Recorrências, Fix de Categoria na Edição & UX Cartão × Conta
+
+Evoluções implementadas exclusivamente em `apps/web/` consumindo a Seção 11 de `docs/contratos/03_backend_api.md`, seguindo integralmente os padrões visuais (Claro/Escuro via Design Tokens), acessibilidade e responsividade Desktop + Mobile Bottom Sheet.
+
+### 12.1 Tipos & Hooks de Sincronização de Recorrências
+- **`apps/web/src/types/api.ts`:** adicionados `DeleteRecurrenceTransactionsMode` (`'PENDING_ONLY' | 'ALL' | 'NONE'`), `DeleteRecurrenceResultDto`, `UpdateRecurrenceSyncDto`, `UpdateRecurrenceResponse` e o campo opcional `syncPending?: boolean` em `UpdateRecurrenceRequest`.
+- **`apps/web/src/hooks/use-finance-queries.ts`:**
+  - `useUpdateRecurrence()` atualizado para retornar `UpdateRecurrenceResponse` (`{ data, sync }`) do `PATCH /recurrences/:id` mantendo `invalidateRecurrenceQueries(queryClient)`.
+  - `useDeleteRecurrence()` atualizado para aceitar `{ id, deleteTransactions = 'PENDING_ONLY' }`, enviar `DELETE /recurrences/:id?deleteTransactions=...` e retornar `DeleteRecurrenceResultDto` mantendo `invalidateRecurrenceQueries(queryClient)`.
+
+### 12.2 Modal de Exclusão por Escopo & Sincronização na Edição/Pausa (`RecurrencesPage`)
+- **`apps/web/src/pages/recurrences-page.tsx`:**
+  - **Exclusão com Escolha de Escopo:** substituído o `ConfirmDialog` simples por um `Dialog` responsivo (Bottom Sheet em `< 640px` / modal centralizado no desktop) com 3 opções em cards de rádio acessíveis (`role="radiogroup"`), sempre resetando para `'PENDING_ONLY'` ao abrir:
+    1. **Excluir regra e lançamentos pendentes** (`PENDING_ONLY`, padrão/recomendado)
+    2. **Excluir regra e todos os lançamentos** (`ALL`, informando proteção a faturas pagas)
+    3. **Excluir apenas a regra** (`NONE`)
+  - **Toasts transparentes:** no retorno de `DELETE`, informa exatamente `deletedTransactionsCount` e eventual `preservedPaidTransactionsCount`; no retorno de `PATCH` (edição e pausa/reativação), informa `updatedPendingCount`, `recreatedPendingCount` e `deletedPendingCount` a partir de `result.sync`.
+  - **Checkbox de sincronização na edição:** no modal de edição (`editing !== null`), exibe o checkbox marcado por padrão `"Atualizar lançamentos pendentes já gerados"` com hint explicativo (`"Lançamentos já confirmados e faturas pagas nunca são alterados."`), enviando `syncPending` no `PATCH`.
+
+### 12.3 Fix de Categoria na Edição & UX Cartão × Conta em `RecurrencesPage`
+- **Fix de categoria (`apps/web/src/pages/recurrences-page.tsx`):** aplicada a mesma proteção anti-race-condition do `TransactionModal` (`categoriesQuery.isFetching`, verificação `categoriesMatchType` e `typeChangedByUserRef`), preservando sempre `editing.categoryId` ao abrir a edição e incluindo `<option>` de fallback (`editing.category.name`) para categorias arquivadas ou fora da lista ativa.
+- **UX Cartão × Conta Bancária (`apps/web/src/pages/recurrences-page.tsx`):**
+  - Quando `paymentMethod === 'CREDIT'`: exibe exclusivamente **Cartão de Crédito** (obrigatório, com auto-seleção do primeiro cartão ativo se vazio e `<option>` fallback para cartão arquivado na edição), oculta o seletor redundante de Conta Bancária e exibe o hint da conta vinculada (`Conta vinculada ao cartão: <Nome> (herdada automaticamente)`). Na criação, omite `accountId` para herança automática na API; na edição, envia `selectedCard?.accountId ?? null`.
+  - Nas demais formas de pagamento: exibe exclusivamente **Conta Bancária (opcional)**.
+
+### 12.4 Validações da Etapa 2 (Recorrências)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `499.20 kB`, `vendor-charts`: `482.25 kB`, CSS: `59.15 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`63/63` testes verdes**) |
