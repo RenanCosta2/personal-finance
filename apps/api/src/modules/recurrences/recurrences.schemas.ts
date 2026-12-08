@@ -20,6 +20,17 @@ export const recurrenceIdParamsSchema = z.object({
   id: uuidSchema,
 });
 
+export const deleteRecurrenceTransactionsModeSchema = z.enum([
+  'PENDING_ONLY',
+  'ALL',
+  'NONE',
+]);
+
+export const deleteRecurrenceQuerySchema = z.object({
+  deleteTransactions:
+    deleteRecurrenceTransactionsModeSchema.default('PENDING_ONLY'),
+});
+
 export const createRecurrenceBodySchema = z
   .object({
     type: z.nativeEnum(TransactionType),
@@ -66,6 +77,7 @@ export const updateRecurrenceBodySchema = z
     endOn: isoDateSchema.nullable().optional(),
     dayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
     isActive: z.boolean().optional(),
+    syncPending: z.boolean().default(true),
   })
   .strict();
 
@@ -77,6 +89,10 @@ export const materializeRecurrencesBodySchema = z
   .optional()
   .default({});
 
+export type DeleteRecurrenceTransactionsMode = z.infer<
+  typeof deleteRecurrenceTransactionsModeSchema
+>;
+export type DeleteRecurrenceQuery = z.infer<typeof deleteRecurrenceQuerySchema>;
 export type CreateRecurrenceBody = z.infer<typeof createRecurrenceBodySchema>;
 export type UpdateRecurrenceBody = z.infer<typeof updateRecurrenceBodySchema>;
 export type MaterializeRecurrencesBody = z.infer<

@@ -3,6 +3,7 @@ import { extractAuditContext } from '../../lib/audit.js';
 import { parseWithZod } from '../../lib/zod.js';
 import {
   createRecurrenceBodySchema,
+  deleteRecurrenceQuerySchema,
   listRecurrencesQuerySchema,
   materializeRecurrencesBodySchema,
   recurrenceIdParamsSchema,
@@ -86,20 +87,21 @@ export async function recurrencesRoutes(app: FastifyInstance): Promise<void> {
     {
       schema: {
         tags: ['Recurrences'],
-        summary: 'Atualizar regra de recorrência',
+        summary:
+          'Atualizar regra de recorrência e sincronizar movimentações pendentes',
         security: [{ bearerAuth: [] }],
       },
     },
     async (request, reply) => {
       const params = parseWithZod(recurrenceIdParamsSchema, request.params);
       const body = parseWithZod(updateRecurrenceBodySchema, request.body);
-      const data = await updateRecurrence(
+      const result = await updateRecurrence(
         request.user.sub,
         params.id,
         body,
         extractAuditContext(request),
       );
-      return reply.status(200).send({ data });
+      return reply.status(200).send(result);
     },
   );
 
@@ -108,18 +110,21 @@ export async function recurrencesRoutes(app: FastifyInstance): Promise<void> {
     {
       schema: {
         tags: ['Recurrences'],
-        summary: 'Remover regra de recorrência (soft delete)',
+        summary:
+          'Remover regra de recorrência (soft delete) sincronizando movimentações conforme parâmetro deleteTransactions',
         security: [{ bearerAuth: [] }],
       },
     },
     async (request, reply) => {
       const params = parseWithZod(recurrenceIdParamsSchema, request.params);
-      await deleteRecurrence(
+      const query = parseWithZod(deleteRecurrenceQuerySchema, request.query);
+      const data = await deleteRecurrence(
         request.user.sub,
         params.id,
+        query.deleteTransactions,
         extractAuditContext(request),
       );
-      return reply.status(204).send();
+      return reply.status(200).send({ data });
     },
   );
 }
