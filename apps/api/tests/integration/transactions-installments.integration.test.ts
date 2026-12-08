@@ -210,6 +210,90 @@ describe('Transactions, Installments, Statements & Idempotency Integration', () 
     expect(activeLeft).toBe(0);
   });
 
+  it('cria compra parcelada em 12x (R$ 450,00 em 2026-08-22) em lote gerando 12 faturas e 12 parcelas ordenadas 1..12 de 3750 centavos', async () => {
+    const user = await registerTestUser(app, createdUserIds, 'inst12x');
+    const headers = { authorization: `Bearer ${user.accessToken}` };
+    const categoryId = await getSystemCategoryId('Compras');
+
+    const cardRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/credit-cards',
+      headers,
+      payload: {
+        name: 'Cartão 12x Produção',
+        lastFourDigits: '4500',
+        creditLimitCents: 500000,
+        closingDay: 10,
+        dueDay: 17,
+      },
+    });
+    expect(cardRes.statusCode).toBe(201);
+    const cardId = cardRes.json<{ data: { id: string } }>().data.id;
+
+    const instRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/transactions/installments',
+      headers,
+      payload: {
+        description: 'Compra 12x Real',
+        totalAmountCents: 45000,
+        totalInstallments: 12,
+        purchaseOn: '2026-08-22',
+        categoryId,
+        creditCardId: cardId,
+        status: 'CONFIRMED',
+      },
+    });
+    expect(instRes.statusCode).toBe(201);
+
+    const payload = instRes.json<{
+      data: {
+        installmentGroup: {
+          id: string;
+          totalAmountCents: number;
+          totalInstallments: number;
+        };
+        transactions: Array<{
+          id: string;
+          status: string;
+          amountCents: number;
+          installmentNumber: number;
+          totalInstallments: number;
+          occurredOn: string;
+          settlementOn: string;
+          statementId: string;
+        }>;
+      };
+    }>().data;
+
+    expect(payload.installmentGroup.totalAmountCents).toBe(45000);
+    expect(payload.installmentGroup.totalInstallments).toBe(12);
+    expect(payload.transactions).toHaveLength(12);
+    expect(payload.transactions.map((t) => t.installmentNumber)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+    expect(payload.transactions.every((t) => t.amountCents === 3750)).toBe(true);
+    expect(payload.transactions.every((t) => t.status === 'CONFIRMED')).toBe(
+      true,
+    );
+    expect(
+      payload.transactions.every((t) => t.occurredOn === '2026-08-22'),
+    ).toBe(true);
+    expect(
+      payload.transactions.reduce((acc, t) => acc + t.amountCents, 0),
+    ).toBe(45000);
+
+    const uniqueStatementIds = new Set(
+      payload.transactions.map((t) => t.statementId),
+    );
+    expect(uniqueStatementIds.size).toBe(12);
+
+    const dbStatementsCount = await prisma.creditCardStatement.count({
+      where: { userId: user.userId, creditCardId: cardId },
+    });
+    expect(dbStatementsCount).toBe(12);
+  });
+
   it('garante idempotência via Idempotency-Key (replay exato e 409 em payload divergente)', async () => {
     const user = await registerTestUser(app, createdUserIds, 'idemp');
     const categoryId = await getSystemCategoryId('Alimentação');

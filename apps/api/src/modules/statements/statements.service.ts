@@ -88,6 +88,71 @@ export async function upsertStatementForCard(
   });
 }
 
+export function buildStatementPeriodKey(
+  referenceYear: number,
+  referenceMonth: number,
+): string {
+  return `${referenceYear}-${referenceMonth}`;
+}
+
+export async function ensureStatementsForCardBatch(
+  db: PrismaClientOrTx,
+  userId: string,
+  creditCardId: string,
+  periods: StatementPeriod[],
+): Promise<Map<string, CreditCardStatement>> {
+  const uniquePeriodsMap = new Map<string, StatementPeriod>();
+  for (const period of periods) {
+    const key = buildStatementPeriodKey(
+      period.referenceYear,
+      period.referenceMonth,
+    );
+    if (!uniquePeriodsMap.has(key)) {
+      uniquePeriodsMap.set(key, period);
+    }
+  }
+
+  const uniquePeriods = Array.from(uniquePeriodsMap.values());
+  const result = new Map<string, CreditCardStatement>();
+
+  if (uniquePeriods.length === 0) {
+    return result;
+  }
+
+  await db.creditCardStatement.createMany({
+    data: uniquePeriods.map((period) => ({
+      userId,
+      creditCardId,
+      referenceYear: period.referenceYear,
+      referenceMonth: period.referenceMonth,
+      closingOn: period.closingOn,
+      dueOn: period.dueOn,
+      status: 'OPEN' as const,
+    })),
+    skipDuplicates: true,
+  });
+
+  const statements = await db.creditCardStatement.findMany({
+    where: {
+      userId,
+      creditCardId,
+      OR: uniquePeriods.map((period) => ({
+        referenceYear: period.referenceYear,
+        referenceMonth: period.referenceMonth,
+      })),
+    },
+  });
+
+  for (const statement of statements) {
+    result.set(
+      buildStatementPeriodKey(statement.referenceYear, statement.referenceMonth),
+      statement,
+    );
+  }
+
+  return result;
+}
+
 async function aggregateStatementTotals(
   db: PrismaClientOrTx,
   userId: string,
@@ -274,6 +339,9 @@ export async function payStatement(
     });
 
     return statement;
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 
   const totalsMap = await aggregateStatementTotals(prisma, userId, [

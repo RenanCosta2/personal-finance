@@ -73,6 +73,27 @@ export function registerErrorHandler(app: FastifyInstance): void {
             buildErrorEnvelope('NOT_FOUND', 'Recurso não encontrado.', []),
           );
       }
+
+      if (error.code === 'P2024' || error.code === 'P2028') {
+        request.log.error(
+          {
+            err: error,
+            prismaCode: error.code,
+            prismaMeta: error.meta,
+          },
+          'Timeout de pool ou transação no banco de dados',
+        );
+
+        return reply
+          .status(503)
+          .send(
+            buildErrorEnvelope(
+              'SERVICE_UNAVAILABLE',
+              'O servidor demorou para responder ao banco de dados. Tente novamente em instantes.',
+              [],
+            ),
+          );
+      }
     }
 
     const fastifyError = error as FastifyError;
@@ -128,7 +149,22 @@ export function registerErrorHandler(app: FastifyInstance): void {
         );
     }
 
-    request.log.error({ err: error }, 'Erro interno não tratado');
+    const prismaCode =
+      error instanceof Prisma.PrismaClientKnownRequestError
+        ? error.code
+        : undefined;
+    const prismaMeta =
+      error instanceof Prisma.PrismaClientKnownRequestError
+        ? error.meta
+        : undefined;
+
+    request.log.error(
+      {
+        err: error,
+        ...(prismaCode ? { prismaCode, prismaMeta } : {}),
+      },
+      'Erro interno não tratado',
+    );
 
     return reply
       .status(500)

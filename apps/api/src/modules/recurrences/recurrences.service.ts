@@ -29,8 +29,14 @@ import type {
   CreditCardSummaryDto,
 } from '../../lib/mappers.js';
 import { generateOccurrenceDates } from '../../domain/recurrences.js';
-import { calculateStatementPeriod } from '../../domain/statements.js';
-import { upsertStatementForCard } from '../statements/statements.service.js';
+import {
+  calculateStatementPeriod,
+  type StatementPeriod,
+} from '../../domain/statements.js';
+import {
+  buildStatementPeriodKey,
+  ensureStatementsForCardBatch,
+} from '../statements/statements.service.js';
 import type {
   CreateRecurrenceBody,
   UpdateRecurrenceBody,
@@ -473,8 +479,18 @@ export async function materializeUserRecurrences(
     },
   });
 
-  let createdCount = 0;
-  let skippedCount = 0;
+  if (rules.length === 0) {
+    return {
+      until: effectiveUntilIso,
+      createdCount: 0,
+      skippedCount: 0,
+    };
+  }
+
+  const ruleOccurrences: Array<{
+    rule: (typeof rules)[number];
+    dates: string[];
+  }> = [];
 
   for (const rule of rules) {
     if (
@@ -496,95 +512,157 @@ export async function materializeUserRecurrences(
       effectiveUntilIso,
     );
 
-    if (occurrenceDates.length === 0) {
-      continue;
+    if (occurrenceDates.length > 0) {
+      ruleOccurrences.push({ rule, dates: occurrenceDates });
     }
+  }
 
-    const existingTransactions = await prisma.transaction.findMany({
-      where: {
-        userId,
-        recurrenceRuleId: rule.id,
-        deletedAt: null,
-        recurrenceOccurrenceOn: {
-          in: occurrenceDates.map((iso) => parseIsoDateToUtc(iso)),
-        },
+  if (ruleOccurrences.length === 0) {
+    return {
+      until: effectiveUntilIso,
+      createdCount: 0,
+      skippedCount: 0,
+    };
+  }
+
+  const existingTransactions = await prisma.transaction.findMany({
+    where: {
+      userId,
+      recurrenceRuleId: {
+        in: ruleOccurrences.map((entry) => entry.rule.id),
       },
-      select: {
-        recurrenceOccurrenceOn: true,
+      deletedAt: null,
+      recurrenceOccurrenceOn: {
+        lte: untilDate,
       },
-    });
+    },
+    select: {
+      recurrenceRuleId: true,
+      recurrenceOccurrenceOn: true,
+    },
+  });
 
-    const existingSet = new Set<string>(
-      existingTransactions
-        .filter((t) => t.recurrenceOccurrenceOn !== null)
-        .map((t) => formatUtcDateToIso(t.recurrenceOccurrenceOn!)),
-    );
+  const existingSet = new Set<string>();
+  for (const tx of existingTransactions) {
+    if (tx.recurrenceRuleId && tx.recurrenceOccurrenceOn) {
+      existingSet.add(
+        `${tx.recurrenceRuleId}:${formatUtcDateToIso(tx.recurrenceOccurrenceOn)}`,
+      );
+    }
+  }
 
-    for (const occIso of occurrenceDates) {
-      if (existingSet.has(occIso)) {
+  let skippedCount = 0;
+
+  interface PendingOccurrence {
+    rule: (typeof rules)[number];
+    occIso: string;
+    occDate: Date;
+    statementPeriod: StatementPeriod | null;
+  }
+
+  const missingOccurrences: PendingOccurrence[] = [];
+  const periodsByCard = new Map<string, StatementPeriod[]>();
+
+  for (const { rule, dates } of ruleOccurrences) {
+    for (const occIso of dates) {
+      if (existingSet.has(`${rule.id}:${occIso}`)) {
         skippedCount += 1;
         continue;
       }
 
       const occDate = parseIsoDateToUtc(occIso);
+      let statementPeriod: StatementPeriod | null = null;
 
-      try {
-        await prisma.$transaction(async (tx) => {
-          let statementId: string | null = null;
-          let settlementOn = occDate;
-
-          if (rule.paymentMethod === 'CREDIT' && rule.creditCard) {
-            const period = calculateStatementPeriod(
-              occIso,
-              rule.creditCard.closingDay,
-              rule.creditCard.dueDay,
-            );
-            const statement = await upsertStatementForCard(
-              tx,
-              userId,
-              rule.creditCard.id,
-              period,
-            );
-            statementId = statement.id;
-            settlementOn = statement.dueOn;
-          }
-
-          await tx.transaction.create({
-            data: {
-              userId,
-              type: rule.type,
-              status: 'PENDING',
-              amountCents: rule.isAmountUndefined
-                ? null
-                : rule.defaultAmountCents,
-              currency: rule.currency,
-              description: rule.description,
-              occurredOn: occDate,
-              settlementOn,
-              paymentMethod: rule.paymentMethod,
-              categoryId: rule.categoryId,
-              accountId: rule.accountId,
-              creditCardId: rule.creditCardId,
-              statementId,
-              recurrenceRuleId: rule.id,
-              recurrenceOccurrenceOn: occDate,
-            },
-          });
-        });
-
-        createdCount += 1;
-      } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
-        ) {
-          skippedCount += 1;
-          continue;
-        }
-        throw error;
+      if (rule.paymentMethod === 'CREDIT' && rule.creditCard) {
+        statementPeriod = calculateStatementPeriod(
+          occIso,
+          rule.creditCard.closingDay,
+          rule.creditCard.dueDay,
+        );
+        const list = periodsByCard.get(rule.creditCard.id) ?? [];
+        list.push(statementPeriod);
+        periodsByCard.set(rule.creditCard.id, list);
       }
+
+      missingOccurrences.push({
+        rule,
+        occIso,
+        occDate,
+        statementPeriod,
+      });
     }
   }
+
+  if (missingOccurrences.length === 0) {
+    return {
+      until: effectiveUntilIso,
+      createdCount: 0,
+      skippedCount,
+    };
+  }
+
+  const statementsByCard = new Map<
+    string,
+    Awaited<ReturnType<typeof ensureStatementsForCardBatch>>
+  >();
+
+  for (const [creditCardId, periods] of periodsByCard.entries()) {
+    const map = await ensureStatementsForCardBatch(
+      prisma,
+      userId,
+      creditCardId,
+      periods,
+    );
+    statementsByCard.set(creditCardId, map);
+  }
+
+  const rowsToInsert: Prisma.TransactionCreateManyInput[] =
+    missingOccurrences.map(({ rule, occDate, statementPeriod }) => {
+      let statementId: string | null = null;
+      let settlementOn = occDate;
+
+      if (
+        rule.paymentMethod === 'CREDIT' &&
+        rule.creditCard &&
+        statementPeriod
+      ) {
+        const key = buildStatementPeriodKey(
+          statementPeriod.referenceYear,
+          statementPeriod.referenceMonth,
+        );
+        const statement = statementsByCard.get(rule.creditCard.id)?.get(key);
+        if (statement) {
+          statementId = statement.id;
+          settlementOn = statement.dueOn;
+        }
+      }
+
+      return {
+        userId,
+        type: rule.type,
+        status: 'PENDING',
+        amountCents: rule.isAmountUndefined ? null : rule.defaultAmountCents,
+        currency: rule.currency,
+        description: rule.description,
+        occurredOn: occDate,
+        settlementOn,
+        paymentMethod: rule.paymentMethod,
+        categoryId: rule.categoryId,
+        accountId: rule.accountId,
+        creditCardId: rule.creditCardId,
+        statementId,
+        recurrenceRuleId: rule.id,
+        recurrenceOccurrenceOn: occDate,
+      };
+    });
+
+  const inserted = await prisma.transaction.createMany({
+    data: rowsToInsert,
+    skipDuplicates: true,
+  });
+
+  const createdCount = inserted.count;
+  skippedCount += rowsToInsert.length - inserted.count;
 
   return {
     until: effectiveUntilIso,

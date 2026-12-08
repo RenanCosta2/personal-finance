@@ -28,7 +28,11 @@ import {
   calculateInstallmentStatementPeriods,
   calculateStatementPeriod,
 } from '../../domain/statements.js';
-import { upsertStatementForCard } from '../statements/statements.service.js';
+import {
+  buildStatementPeriodKey,
+  ensureStatementsForCardBatch,
+  upsertStatementForCard,
+} from '../statements/statements.service.js';
 import { materializeUserRecurrences } from '../recurrences/recurrences.service.js';
 import type {
   ConfirmTransactionBody,
@@ -429,6 +433,9 @@ export async function createTransaction(
     });
 
     return record;
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 
   return toTransactionDto(created);
@@ -460,72 +467,88 @@ export async function createInstallmentPurchase(
     input.totalInstallments,
   );
 
-  const result = await prisma.$transaction(async (tx) => {
-    const group = await tx.installmentGroup.create({
-      data: {
-        userId,
-        description: input.description,
-        totalAmountCents,
-        totalInstallments: input.totalInstallments,
-        purchaseOn: purchaseDate,
-        creditCardId: creditCard.id,
-      },
-    });
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const group = await tx.installmentGroup.create({
+        data: {
+          userId,
+          description: input.description,
+          totalAmountCents,
+          totalInstallments: input.totalInstallments,
+          purchaseOn: purchaseDate,
+          creditCardId: creditCard.id,
+        },
+      });
 
-    const createdTransactions = [];
-
-    for (let i = 0; i < input.totalInstallments; i += 1) {
-      const period = periods[i]!;
-      const amount = installmentAmounts[i]!;
-
-      const statement = await upsertStatementForCard(
+      const statementsMap = await ensureStatementsForCardBatch(
         tx,
         userId,
         creditCard.id,
-        period,
+        periods,
       );
 
-      const record = await tx.transaction.create({
-        data: {
+      const rows = periods.map((period, i) => {
+        const periodKey = buildStatementPeriodKey(
+          period.referenceYear,
+          period.referenceMonth,
+        );
+        const statement = statementsMap.get(periodKey);
+        if (!statement) {
+          throw new Error(
+            `Fatura ${periodKey} não encontrada após criação em lote.`,
+          );
+        }
+
+        return {
           userId,
-          type: 'EXPENSE',
+          type: 'EXPENSE' as const,
           status: input.status,
-          amountCents: amount,
+          amountCents: installmentAmounts[i]!,
           description: input.description,
           notes: input.notes ?? null,
           occurredOn: purchaseDate,
           settlementOn: statement.dueOn,
-          paymentMethod: 'CREDIT',
+          paymentMethod: 'CREDIT' as const,
           categoryId: input.categoryId,
           creditCardId: creditCard.id,
           statementId: statement.id,
           installmentGroupId: group.id,
           installmentNumber: i + 1,
           totalInstallments: input.totalInstallments,
-        },
+        };
+      });
+
+      const createdTransactions = await tx.transaction.createManyAndReturn({
+        data: rows,
         include: transactionSummaryInclude,
       });
 
-      createdTransactions.push(record);
-    }
+      createdTransactions.sort(
+        (a, b) => (a.installmentNumber ?? 0) - (b.installmentNumber ?? 0),
+      );
 
-    await createAuditLog(tx, {
-      userId,
-      entityType: 'INSTALLMENT_GROUP',
-      entityId: group.id,
-      action: 'CREATE',
-      newValues: {
-        installmentGroup: toInstallmentGroupDto(group),
-        installmentIds: createdTransactions.map((t) => t.id),
-      },
-      context,
-    });
+      await createAuditLog(tx, {
+        userId,
+        entityType: 'INSTALLMENT_GROUP',
+        entityId: group.id,
+        action: 'CREATE',
+        newValues: {
+          installmentGroup: toInstallmentGroupDto(group),
+          installmentIds: createdTransactions.map((t) => t.id),
+        },
+        context,
+      });
 
-    return {
-      group,
-      transactions: createdTransactions,
-    };
-  });
+      return {
+        group,
+        transactions: createdTransactions,
+      };
+    },
+    {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
+  );
 
   return {
     installmentGroup: toInstallmentGroupDto(result.group),
@@ -661,6 +684,9 @@ export async function updateTransaction(
     });
 
     return record;
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 
   return toTransactionDto(updated);
@@ -724,6 +750,9 @@ export async function confirmTransaction(
     });
 
     return record;
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 
   return toTransactionDto(updated);
@@ -767,6 +796,9 @@ export async function cancelTransaction(
     });
 
     return record;
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 
   return toTransactionDto(updated);
@@ -806,6 +838,9 @@ export async function deleteTransaction(
       newValues: { deletedAt: now.toISOString() },
       context,
     });
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 }
 
@@ -850,5 +885,8 @@ export async function deleteInstallmentGroup(
       },
       context,
     });
+  }, {
+    maxWait: 10_000,
+    timeout: 15_000,
   });
 }
