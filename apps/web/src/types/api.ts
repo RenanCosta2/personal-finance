@@ -468,6 +468,27 @@ export interface UpdateRecurrenceRequest {
   endOn?: string | null;
   dayOfMonth?: number | null;
   isActive?: boolean;
+  syncPending?: boolean;
+}
+
+export type DeleteRecurrenceTransactionsMode = 'PENDING_ONLY' | 'ALL' | 'NONE';
+
+export interface DeleteRecurrenceResultDto {
+  deletedRecurrenceId: string;
+  deleteTransactions: DeleteRecurrenceTransactionsMode;
+  deletedTransactionsCount: number;
+  preservedPaidTransactionsCount: number;
+}
+
+export interface UpdateRecurrenceSyncDto {
+  updatedPendingCount: number;
+  deletedPendingCount: number;
+  recreatedPendingCount: number;
+}
+
+export interface UpdateRecurrenceResponse {
+  data: RecurrenceRuleDto;
+  sync: UpdateRecurrenceSyncDto;
 }
 
 export interface MaterializeRecurrencesResponse {

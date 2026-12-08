@@ -40,6 +40,8 @@ import type {
   DashboardSummaryResponse,
   DataResponse,
   DateMode,
+  DeleteRecurrenceResultDto,
+  DeleteRecurrenceTransactionsMode,
   FinancialGoalDto,
   GoalsOverviewResponse,
   InstallmentGroupDetailDto,
@@ -59,6 +61,7 @@ import type {
   UpdateGoalRequest,
   UpdateInstallmentGroupRequest,
   UpdateRecurrenceRequest,
+  UpdateRecurrenceResponse,
   UpdateTransactionRequest,
   UpdateWishlistRequest,
   WishlistItemDto,
@@ -657,11 +660,10 @@ export function useUpdateRecurrence() {
       id: string;
       payload: UpdateRecurrenceRequest;
     }) => {
-      const res = await apiRequest<DataResponse<RecurrenceRuleDto>>(`/recurrences/${id}`, {
+      return apiRequest<UpdateRecurrenceResponse>(`/recurrences/${id}`, {
         method: 'PATCH',
         body: payload,
       });
-      return res.data;
     },
     onSuccess: async () => {
       await invalidateRecurrenceQueries(queryClient);
@@ -672,8 +674,21 @@ export function useUpdateRecurrence() {
 export function useDeleteRecurrence() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest<void>(`/recurrences/${id}`, { method: 'DELETE' });
+    mutationFn: async ({
+      id,
+      deleteTransactions = 'PENDING_ONLY',
+    }: {
+      id: string;
+      deleteTransactions?: DeleteRecurrenceTransactionsMode;
+    }) => {
+      const res = await apiRequest<DataResponse<DeleteRecurrenceResultDto>>(
+        `/recurrences/${id}`,
+        {
+          method: 'DELETE',
+          query: { deleteTransactions },
+        },
+      );
+      return res.data;
     },
     onSuccess: async () => {
       await invalidateRecurrenceQueries(queryClient);
