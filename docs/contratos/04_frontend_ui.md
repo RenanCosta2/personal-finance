@@ -457,3 +457,63 @@ Evoluções implementadas exclusivamente em `apps/web/` consumindo a Seção 11 
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `499.20 kB`, `vendor-charts`: `482.25 kB`, CSS: `59.15 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`13/13` arquivos, **`63/63` testes verdes**) |
+
+---
+
+## 13. Onda 6 — Fluidez Instantânea, Optimistic UI, Code-Splitting, Cache Inteligente e Prefetch
+
+Evoluções implementadas exclusivamente em `apps/web/` com foco em latência percebida zero, fechamento imediato de modais, cliques rápidos otimistas com rollback seguro e carregamento sob demanda por rota, preservando 100% dos layouts Desktop + Mobile Bottom Sheet e Design Tokens Claro/Escuro.
+
+### 13.1 Invalidação Não-Bloqueante & Cache Inteligente por Tipo de Dado
+- **`apps/web/src/main.tsx`:** defaults do `QueryClient` ajustados para `staleTime: 60_000` (1 min), `gcTime: 10 * 60_000` (10 min), `refetchOnWindowFocus: false` e `retry: 1`.
+- **`apps/web/src/hooks/use-finance-queries.ts`:**
+  - Extraídas `queryOptions` reutilizáveis (`dashboardSummaryQueryOptions`, `dashboardCashflowQueryOptions`, `transactionsListQueryOptions`, `accountsQueryOptions`, `creditCardsQueryOptions`, `categoriesQueryOptions`, `recurrencesQueryOptions`, `goalsOverviewQueryOptions`, `wishlistQueryOptions`, `calendarQueryOptions`) compartilhadas entre `useQuery` e `prefetchQuery`.
+  - **Cache por volatilidade:** `useCategories`, `useAccounts` e `useCreditCards` com `staleTime: 10 * 60_000` (`CATALOG_STALE_TIME`); `useRecurrences` com `staleTime: 2 * 60_000` (`RECURRENCES_STALE_TIME`), eliminando refetches repetidos ao abrir modais ou alternar abas.
+  - **Invalidação não-bloqueante:** todas as mutations passaram a disparar `void invalidate...Queries(queryClient)` em background (sem `await` em `onSuccess`), permitindo que modais fechem imediatamente após a resposta da API.
+  - **`useUpdateInstallmentGroup`:** aplica `queryClient.setQueryData(queryKeys.installmentGroups.detail(...), updatedDetail)` imediatamente antes da invalidação em background.
+  - **`useCreateRecurrence`:** insere a regra recém-criada imediatamente nas listas em cache (`setQueriesData`) e executa `POST /recurrences/materialize` + invalidação em background para regras ativas sem travar o modal.
+
+### 13.2 Atualização Otimista (*Optimistic UI*) com Rollback Seguro
+Implementada em `apps/web/src/hooks/use-finance-queries.ts` com `onMutate` (cancelando queries ativas e salvando snapshots tipados), `onError` (restaurando snapshots via `restoreSnapshots`) e `onSettled` (disparando `void invalidate...` em background):
+1. `useConfirmTransaction`: marca imediatamente o item como `CONFIRMED` (atualizando `amountCents` e `settlementOn` quando informados) nas listas em cache `queryKeys.transactions.all`.
+2. `useCancelTransaction`: marca imediatamente o item como `CANCELLED` em `queryKeys.transactions.all`.
+3. `useDeleteTransaction`: remove imediatamente o lançamento de `queryKeys.transactions.all`, decrementando `meta.total` e `summary.totalCount` com mínimo `0`.
+4. `useUpdateRecurrence`: aplica imediatamente as alterações diretas (ex.: toggle `isActive` de pausa/ativação) nas listas em cache `queryKeys.recurrences.all`.
+5. `useDeleteRecurrence`: remove imediatamente a regra de `queryKeys.recurrences.all`.
+6. `useDeleteWishlistItem`: remove imediatamente o item de `queryKeys.wishlist.all`.
+
+### 13.3 Code-Splitting por Rota (`React.lazy` + `Suspense`) & Prefetch
+- **`apps/web/src/lib/route-prefetch.ts`:** centraliza `routeLoaders` dinâmicos e exporta `prefetchRoute(path, queryClient)`, executando preload memorizado (`Set`) do chunk JS da rota e `queryClient.prefetchQuery(...)` dos dados principais da tela alvo (respeitando `staleTime`).
+- **`apps/web/src/App.tsx`:** todas as 14 páginas migradas para `React.lazy` (preservando named exports) com `Suspense` aninhado nas rotas protegidas (`ProtectedRouteFallback` com `Skeleton` sobre tokens de tema — zero flash branco no Dark Mode e mantendo o shell do `AppLayout` montado).
+- **`apps/web/src/components/layout/app-layout.tsx`:** adicionados `onMouseEnter`, `onFocus` e `onTouchStart` disparando `prefetchRoute(to, queryClient)` na Sidebar Desktop, Header Mobile, Bottom Navigation Bar e Bottom Sheet "Mais".
+- **`apps/web/src/components/shared/month-selector.tsx` + `dashboard-page.tsx`, `calendar-page.tsx` e `goals-page.tsx`:** adicionada prop opcional `onPrefetchMonth` nos botões `<` e `>` (`onMouseEnter`/`onFocus`) pré-aquecendo mês anterior e próximo mês via `queryClient.prefetchQuery`.
+
+### 13.4 Chunks Gerados (`vite build`) & Validações da Onda 6
+
+O bundle inicial principal (`index`) reduziu de **`499.20 kB` (`129.23 kB` gzip)** para **`292.26 kB` (`86.52 kB` gzip)** (`-41,5%`), com carregamento sob demanda por página (incluindo `vendor-charts` isolado ao Dashboard):
+
+| Chunk | Tamanho | Gzip |
+|---|---|---|
+| `dist/index.html` | `2.28 kB` | `0.90 kB` |
+| `dist/assets/index-*.css` | `59.19 kB` | `10.06 kB` |
+| `dist/assets/index-*.js` (entry) | `292.26 kB` | `86.52 kB` |
+| `dist/assets/vendor-react-*.js` | `43.49 kB` | `15.55 kB` |
+| `dist/assets/vendor-ui-*.js` | `89.82 kB` | `27.37 kB` |
+| `dist/assets/vendor-query-*.js` | `97.91 kB` | `25.61 kB` |
+| `dist/assets/vendor-charts-*.js` (lazy via Dashboard) | `482.25 kB` | `137.03 kB` |
+| `transactions-page-*.js` | `39.00 kB` | `8.91 kB` |
+| `dashboard-page-*.js` | `27.96 kB` | `7.12 kB` |
+| `goals-page-*.js` | `25.70 kB` | `6.37 kB` |
+| `recurrences-page-*.js` | `20.32 kB` | `6.33 kB` |
+| `calendar-page-*.js` | `17.84 kB` | `4.55 kB` |
+| `wishlist-page-*.js` | `17.38 kB` | `5.38 kB` |
+| `cards-page-*.js` | `16.92 kB` | `5.33 kB` |
+| `settings-page-*.js` | `13.37 kB` | `3.85 kB` |
+| `categories-page-*.js` / `accounts-page-*.js` | `8.19 kB` / `7.22 kB` | `2.88 kB` / `2.68 kB` |
+| Páginas públicas (`login`, `register`, `forgot`, `reset`) | `3.89 kB` – `5.27 kB` | `1.68 kB` – `2.03 kB` |
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos) |
+| Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes**) |
