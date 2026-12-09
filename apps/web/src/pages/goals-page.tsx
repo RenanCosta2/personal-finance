@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
@@ -36,6 +37,7 @@ import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
 import {
+  goalsOverviewQueryOptions,
   useContributeGoal,
   useCreateGoal,
   useDeleteGoal,
@@ -102,7 +104,14 @@ export function GoalsPage() {
   // Confirmação de Exclusão
   const [deleteTarget, setDeleteTarget] = useState<FinancialGoalDto | null>(null);
 
+  const queryClient = useQueryClient();
   const overviewQuery = useGoalsOverview(month);
+  const handlePrefetchMonth = useCallback(
+    (targetMonth: string) => {
+      void queryClient.prefetchQuery(goalsOverviewQueryOptions(targetMonth));
+    },
+    [queryClient],
+  );
   const createGoal = useCreateGoal();
   const updateGoal = useUpdateGoal();
   const contributeGoal = useContributeGoal();
@@ -339,7 +348,11 @@ export function GoalsPage() {
 
         <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end lg:gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <MonthSelector month={month} onChange={setMonth} />
+            <MonthSelector
+              month={month}
+              onChange={setMonth}
+              onPrefetchMonth={handlePrefetchMonth}
+            />
             {isUpdating && (
               <Loader2
                 className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)] lg:hidden"

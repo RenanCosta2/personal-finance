@@ -1,8 +1,10 @@
 import {
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryKey,
 } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/api';
 import { getCurrentYearMonth, getEndOfYearMonth } from '@/lib/format';
@@ -69,15 +71,34 @@ import type {
 } from '@/types/api';
 
 // ============================================================================
-// Queries
+// Cache Policies por Tipo de Dado
 // ============================================================================
 
-export function useDashboardSummary(
+export const CATALOG_STALE_TIME = 10 * 60_000;
+export const RECURRENCES_STALE_TIME = 2 * 60_000;
+
+type QuerySnapshot<T> = Array<[QueryKey, T | undefined]>;
+
+function restoreSnapshots<T>(
+  queryClient: ReturnType<typeof useQueryClient>,
+  snapshots?: QuerySnapshot<T>,
+) {
+  if (!snapshots) return;
+  for (const [key, data] of snapshots) {
+    queryClient.setQueryData(key, data);
+  }
+}
+
+// ============================================================================
+// Query Options Reutilizáveis (useQuery + prefetchQuery)
+// ============================================================================
+
+export function dashboardSummaryQueryOptions(
   month: string,
   dateMode: DateMode,
   filters?: DashboardFilters,
 ) {
-  return useQuery({
+  return queryOptions({
     queryKey: queryKeys.dashboard.summary(month, dateMode, filters),
     queryFn: () =>
       apiRequest<DashboardSummaryResponse>('/dashboard/summary', {
@@ -91,13 +112,13 @@ export function useDashboardSummary(
   });
 }
 
-export function useDashboardCashflow(
+export function dashboardCashflowQueryOptions(
   months: number,
   endMonth: string,
   dateMode: DateMode,
   filters?: DashboardFilters,
 ) {
-  return useQuery({
+  return queryOptions({
     queryKey: queryKeys.dashboard.cashflow(months, endMonth, dateMode, filters),
     queryFn: () =>
       apiRequest<DashboardCashflowResponse>('/dashboard/cashflow', {
@@ -112,13 +133,9 @@ export function useDashboardCashflow(
   });
 }
 
-export function useTransactions(
-  params: ListTransactionsParams,
-  options?: { enabled?: boolean },
-) {
-  return useQuery({
+export function transactionsListQueryOptions(params: ListTransactionsParams) {
+  return queryOptions({
     queryKey: queryKeys.transactions.list(params),
-    enabled: options?.enabled ?? true,
     queryFn: () =>
       apiRequest<TransactionsListResponse>('/transactions', {
         query: serializeTransactionsParams(params),
@@ -127,9 +144,10 @@ export function useTransactions(
   });
 }
 
-export function useAccounts(includeArchived = false) {
-  return useQuery({
+export function accountsQueryOptions(includeArchived = false) {
+  return queryOptions({
     queryKey: queryKeys.accounts.list(includeArchived),
+    staleTime: CATALOG_STALE_TIME,
     queryFn: async () => {
       const res = await apiRequest<DataResponse<AccountDto[]>>('/accounts', {
         query: { includeArchived },
@@ -139,9 +157,10 @@ export function useAccounts(includeArchived = false) {
   });
 }
 
-export function useCreditCards(includeArchived = false) {
-  return useQuery({
+export function creditCardsQueryOptions(includeArchived = false) {
+  return queryOptions({
     queryKey: queryKeys.creditCards.list(includeArchived),
+    staleTime: CATALOG_STALE_TIME,
     queryFn: async () => {
       const res = await apiRequest<DataResponse<CreditCardDto[]>>('/credit-cards', {
         query: { includeArchived },
@@ -149,6 +168,108 @@ export function useCreditCards(includeArchived = false) {
       return res.data;
     },
   });
+}
+
+export function categoriesQueryOptions(type?: Exclude<CategoryType, 'BOTH'>) {
+  return queryOptions({
+    queryKey: queryKeys.categories.list(type),
+    staleTime: CATALOG_STALE_TIME,
+    queryFn: async () => {
+      const res = await apiRequest<DataResponse<CategoryDto[]>>('/categories', {
+        query: { type },
+      });
+      return res.data;
+    },
+  });
+}
+
+export function recurrencesQueryOptions(includeInactive = true) {
+  return queryOptions({
+    queryKey: queryKeys.recurrences.list(includeInactive),
+    staleTime: RECURRENCES_STALE_TIME,
+    queryFn: async () => {
+      const res = await apiRequest<DataResponse<RecurrenceRuleDto[]>>('/recurrences', {
+        query: { includeInactive },
+      });
+      return res.data;
+    },
+  });
+}
+
+export function goalsOverviewQueryOptions(month: string) {
+  return queryOptions({
+    queryKey: queryKeys.goals.overview(month),
+    queryFn: () =>
+      apiRequest<GoalsOverviewResponse>('/goals/overview', {
+        query: { month },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function wishlistQueryOptions(month: string, filters?: ListWishlistParams) {
+  return queryOptions({
+    queryKey: queryKeys.wishlist.list(month, filters),
+    queryFn: () =>
+      apiRequest<WishlistListResponse>('/wishlist', {
+        query: {
+          month,
+          status: filters?.status,
+          priority: filters?.priority,
+        },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function calendarQueryOptions(month: string) {
+  return queryOptions({
+    queryKey: queryKeys.calendar.month(month),
+    queryFn: () =>
+      apiRequest<CalendarResponse>('/calendar', {
+        query: { month },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// ============================================================================
+// Queries
+// ============================================================================
+
+export function useDashboardSummary(
+  month: string,
+  dateMode: DateMode,
+  filters?: DashboardFilters,
+) {
+  return useQuery(dashboardSummaryQueryOptions(month, dateMode, filters));
+}
+
+export function useDashboardCashflow(
+  months: number,
+  endMonth: string,
+  dateMode: DateMode,
+  filters?: DashboardFilters,
+) {
+  return useQuery(dashboardCashflowQueryOptions(months, endMonth, dateMode, filters));
+}
+
+export function useTransactions(
+  params: ListTransactionsParams,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    ...transactionsListQueryOptions(params),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useAccounts(includeArchived = false) {
+  return useQuery(accountsQueryOptions(includeArchived));
+}
+
+export function useCreditCards(includeArchived = false) {
+  return useQuery(creditCardsQueryOptions(includeArchived));
 }
 
 export function useCardStatements(creditCardId: string | null, year?: number) {
@@ -196,27 +317,11 @@ export function useInstallmentGroup(
 }
 
 export function useCategories(type?: Exclude<CategoryType, 'BOTH'>) {
-  return useQuery({
-    queryKey: queryKeys.categories.list(type),
-    queryFn: async () => {
-      const res = await apiRequest<DataResponse<CategoryDto[]>>('/categories', {
-        query: { type },
-      });
-      return res.data;
-    },
-  });
+  return useQuery(categoriesQueryOptions(type));
 }
 
 export function useRecurrences(includeInactive = true) {
-  return useQuery({
-    queryKey: queryKeys.recurrences.list(includeInactive),
-    queryFn: async () => {
-      const res = await apiRequest<DataResponse<RecurrenceRuleDto[]>>('/recurrences', {
-        query: { includeInactive },
-      });
-      return res.data;
-    },
-  });
+  return useQuery(recurrencesQueryOptions(includeInactive));
 }
 
 export function useGoals(params?: ListGoalsParams) {
@@ -237,40 +342,15 @@ export function useGoals(params?: ListGoalsParams) {
 }
 
 export function useGoalsOverview(month: string) {
-  return useQuery({
-    queryKey: queryKeys.goals.overview(month),
-    queryFn: () =>
-      apiRequest<GoalsOverviewResponse>('/goals/overview', {
-        query: { month },
-      }),
-    placeholderData: keepPreviousData,
-  });
+  return useQuery(goalsOverviewQueryOptions(month));
 }
 
 export function useWishlist(month: string, filters?: ListWishlistParams) {
-  return useQuery({
-    queryKey: queryKeys.wishlist.list(month, filters),
-    queryFn: () =>
-      apiRequest<WishlistListResponse>('/wishlist', {
-        query: {
-          month,
-          status: filters?.status,
-          priority: filters?.priority,
-        },
-      }),
-    placeholderData: keepPreviousData,
-  });
+  return useQuery(wishlistQueryOptions(month, filters));
 }
 
 export function useCalendar(month: string) {
-  return useQuery({
-    queryKey: queryKeys.calendar.month(month),
-    queryFn: () =>
-      apiRequest<CalendarResponse>('/calendar', {
-        query: { month },
-      }),
-    placeholderData: keepPreviousData,
-  });
+  return useQuery(calendarQueryOptions(month));
 }
 
 // ============================================================================
@@ -294,8 +374,8 @@ export function useCreateTransaction() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -320,8 +400,8 @@ export function useCreateInstallments() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -342,8 +422,8 @@ export function useUpdateTransaction() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -367,8 +447,42 @@ export function useConfirmTransaction() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onMutate: async ({ id, payload }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.transactions.all });
+      const previousTransactions = queryClient.getQueriesData<TransactionsListResponse>({
+        queryKey: queryKeys.transactions.all,
+      });
+
+      queryClient.setQueriesData<TransactionsListResponse>(
+        { queryKey: queryKeys.transactions.all },
+        (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          let changed = false;
+          const nextData = old.data.map((tx) => {
+            if (tx.id !== id) return tx;
+            changed = true;
+            return {
+              ...tx,
+              status: 'CONFIRMED' as const,
+              amountCents:
+                payload.amountCents !== undefined ? payload.amountCents : tx.amountCents,
+              settlementOn:
+                payload.settlementOn !== undefined
+                  ? payload.settlementOn
+                  : tx.settlementOn,
+            };
+          });
+          return changed ? { ...old, data: nextData } : old;
+        },
+      );
+
+      return { previousTransactions };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousTransactions);
+    },
+    onSettled: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -383,8 +497,36 @@ export function useCancelTransaction() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.transactions.all });
+      const previousTransactions = queryClient.getQueriesData<TransactionsListResponse>({
+        queryKey: queryKeys.transactions.all,
+      });
+
+      queryClient.setQueriesData<TransactionsListResponse>(
+        { queryKey: queryKeys.transactions.all },
+        (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          let changed = false;
+          const nextData = old.data.map((tx) => {
+            if (tx.id !== id) return tx;
+            changed = true;
+            return {
+              ...tx,
+              status: 'CANCELLED' as const,
+            };
+          });
+          return changed ? { ...old, data: nextData } : old;
+        },
+      );
+
+      return { previousTransactions };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousTransactions);
+    },
+    onSettled: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -395,8 +537,40 @@ export function useDeleteTransaction() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/transactions/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.transactions.all });
+      const previousTransactions = queryClient.getQueriesData<TransactionsListResponse>({
+        queryKey: queryKeys.transactions.all,
+      });
+
+      queryClient.setQueriesData<TransactionsListResponse>(
+        { queryKey: queryKeys.transactions.all },
+        (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          const nextData = old.data.filter((tx) => tx.id !== id);
+          if (nextData.length === old.data.length) return old;
+          return {
+            ...old,
+            data: nextData,
+            meta: {
+              ...old.meta,
+              total: Math.max(0, old.meta.total - 1),
+            },
+            summary: {
+              ...old.summary,
+              totalCount: Math.max(0, old.summary.totalCount - 1),
+            },
+          };
+        },
+      );
+
+      return { previousTransactions };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousTransactions);
+    },
+    onSettled: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -407,8 +581,8 @@ export function useDeleteInstallmentGroup() {
     mutationFn: async (groupId: string) => {
       await apiRequest<void>(`/installment-groups/${groupId}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -432,8 +606,12 @@ export function useUpdateInstallmentGroup() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: (updatedDetail) => {
+      queryClient.setQueryData(
+        queryKeys.installmentGroups.detail(updatedDetail.installmentGroup.id),
+        updatedDetail,
+      );
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -452,8 +630,8 @@ export function useCreateAccount() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateAccountQueries(queryClient);
+    onSuccess: () => {
+      void invalidateAccountQueries(queryClient);
     },
   });
 }
@@ -474,8 +652,8 @@ export function useUpdateAccount() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateAccountQueries(queryClient);
+    onSuccess: () => {
+      void invalidateAccountQueries(queryClient);
     },
   });
 }
@@ -486,8 +664,8 @@ export function useDeleteAccount() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/accounts/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateAccountQueries(queryClient);
+    onSuccess: () => {
+      void invalidateAccountQueries(queryClient);
     },
   });
 }
@@ -506,8 +684,8 @@ export function useCreateCreditCard() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateCreditCardQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCreditCardQueries(queryClient);
     },
   });
 }
@@ -528,8 +706,8 @@ export function useUpdateCreditCard() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateCreditCardQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCreditCardQueries(queryClient);
     },
   });
 }
@@ -540,8 +718,8 @@ export function useDeleteCreditCard() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/credit-cards/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateCreditCardQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCreditCardQueries(queryClient);
     },
   });
 }
@@ -556,8 +734,8 @@ export function usePayStatement() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateFinancialQueries(queryClient);
+    onSuccess: () => {
+      void invalidateFinancialQueries(queryClient);
     },
   });
 }
@@ -576,8 +754,8 @@ export function useCreateCategory() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateCategoryQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCategoryQueries(queryClient);
     },
   });
 }
@@ -598,8 +776,8 @@ export function useUpdateCategory() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateCategoryQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCategoryQueries(queryClient);
     },
   });
 }
@@ -610,8 +788,8 @@ export function useDeleteCategory() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/categories/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateCategoryQueries(queryClient);
+    onSuccess: () => {
+      void invalidateCategoryQueries(queryClient);
     },
   });
 }
@@ -630,22 +808,35 @@ export function useCreateRecurrence() {
       });
       return res.data;
     },
-    onSuccess: async (createdRule) => {
+    onSuccess: (createdRule) => {
+      queryClient.setQueriesData<RecurrenceRuleDto[]>(
+        { queryKey: queryKeys.recurrences.all },
+        (old) => {
+          if (!old || !Array.isArray(old)) return old;
+          if (old.some((rule) => rule.id === createdRule.id)) return old;
+          return [createdRule, ...old];
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recurrences.all });
+
       if (createdRule.isActive) {
-        try {
-          const until = getEndOfYearMonth(getCurrentYearMonth());
-          await apiRequest<DataResponse<MaterializeRecurrencesResponse>>(
-            '/recurrences/materialize',
-            {
-              method: 'POST',
-              body: { until },
-            },
-          );
-        } catch {
-          // Materialização automática em segundo plano não bloqueia a criação da regra
-        }
+        const until = getEndOfYearMonth(getCurrentYearMonth());
+        void apiRequest<DataResponse<MaterializeRecurrencesResponse>>(
+          '/recurrences/materialize',
+          {
+            method: 'POST',
+            body: { until },
+          },
+        )
+          .catch(() => {
+            // Materialização automática em segundo plano não bloqueia o fechamento do modal
+          })
+          .finally(() => {
+            void invalidateRecurrenceQueries(queryClient);
+          });
+      } else {
+        void invalidateRecurrenceQueries(queryClient);
       }
-      await invalidateRecurrenceQueries(queryClient);
     },
   });
 }
@@ -665,8 +856,72 @@ export function useUpdateRecurrence() {
         body: payload,
       });
     },
-    onSuccess: async () => {
-      await invalidateRecurrenceQueries(queryClient);
+    onMutate: async ({ id, payload }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.recurrences.all });
+      const previousRecurrences = queryClient.getQueriesData<RecurrenceRuleDto[]>({
+        queryKey: queryKeys.recurrences.all,
+      });
+
+      queryClient.setQueriesData<RecurrenceRuleDto[]>(
+        { queryKey: queryKeys.recurrences.all },
+        (old) => {
+          if (!old || !Array.isArray(old)) return old;
+          let changed = false;
+          const next = old.map((rule) => {
+            if (rule.id !== id) return rule;
+            changed = true;
+            return {
+              ...rule,
+              ...(payload.type !== undefined ? { type: payload.type } : {}),
+              ...(payload.description !== undefined
+                ? { description: payload.description }
+                : {}),
+              ...(payload.defaultAmountCents !== undefined
+                ? { defaultAmountCents: payload.defaultAmountCents }
+                : {}),
+              ...(payload.isAmountUndefined !== undefined
+                ? { isAmountUndefined: payload.isAmountUndefined }
+                : {}),
+              ...(payload.categoryId !== undefined
+                ? { categoryId: payload.categoryId }
+                : {}),
+              ...(payload.accountId !== undefined
+                ? { accountId: payload.accountId }
+                : {}),
+              ...(payload.creditCardId !== undefined
+                ? { creditCardId: payload.creditCardId }
+                : {}),
+              ...(payload.paymentMethod !== undefined
+                ? { paymentMethod: payload.paymentMethod }
+                : {}),
+              ...(payload.frequency !== undefined
+                ? { frequency: payload.frequency }
+                : {}),
+              ...(payload.intervalValue !== undefined
+                ? { intervalValue: payload.intervalValue }
+                : {}),
+              ...(payload.intervalUnit !== undefined
+                ? { intervalUnit: payload.intervalUnit }
+                : {}),
+              ...(payload.startOn !== undefined ? { startOn: payload.startOn } : {}),
+              ...(payload.endOn !== undefined ? { endOn: payload.endOn } : {}),
+              ...(payload.dayOfMonth !== undefined
+                ? { dayOfMonth: payload.dayOfMonth }
+                : {}),
+              ...(payload.isActive !== undefined ? { isActive: payload.isActive } : {}),
+            };
+          });
+          return changed ? next : old;
+        },
+      );
+
+      return { previousRecurrences };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousRecurrences);
+    },
+    onSettled: () => {
+      void invalidateRecurrenceQueries(queryClient);
     },
   });
 }
@@ -690,8 +945,28 @@ export function useDeleteRecurrence() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateRecurrenceQueries(queryClient);
+    onMutate: async ({ id }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.recurrences.all });
+      const previousRecurrences = queryClient.getQueriesData<RecurrenceRuleDto[]>({
+        queryKey: queryKeys.recurrences.all,
+      });
+
+      queryClient.setQueriesData<RecurrenceRuleDto[]>(
+        { queryKey: queryKeys.recurrences.all },
+        (old) => {
+          if (!old || !Array.isArray(old)) return old;
+          const next = old.filter((rule) => rule.id !== id);
+          return next.length === old.length ? old : next;
+        },
+      );
+
+      return { previousRecurrences };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousRecurrences);
+    },
+    onSettled: () => {
+      void invalidateRecurrenceQueries(queryClient);
     },
   });
 }
@@ -709,8 +984,8 @@ export function useMaterializeRecurrences() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateRecurrenceQueries(queryClient);
+    onSuccess: () => {
+      void invalidateRecurrenceQueries(queryClient);
     },
   });
 }
@@ -729,8 +1004,8 @@ export function useCreateGoal() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateGoalQueries(queryClient);
+    onSuccess: () => {
+      void invalidateGoalQueries(queryClient);
     },
   });
 }
@@ -751,8 +1026,8 @@ export function useUpdateGoal() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateGoalQueries(queryClient);
+    onSuccess: () => {
+      void invalidateGoalQueries(queryClient);
     },
   });
 }
@@ -776,8 +1051,8 @@ export function useContributeGoal() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateGoalQueries(queryClient);
+    onSuccess: () => {
+      void invalidateGoalQueries(queryClient);
     },
   });
 }
@@ -788,8 +1063,8 @@ export function useDeleteGoal() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/goals/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateGoalQueries(queryClient);
+    onSuccess: () => {
+      void invalidateGoalQueries(queryClient);
     },
   });
 }
@@ -808,8 +1083,8 @@ export function useCreateWishlistItem() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateWishlistQueries(queryClient);
+    onSuccess: () => {
+      void invalidateWishlistQueries(queryClient);
     },
   });
 }
@@ -830,8 +1105,8 @@ export function useUpdateWishlistItem() {
       });
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateWishlistQueries(queryClient);
+    onSuccess: () => {
+      void invalidateWishlistQueries(queryClient);
     },
   });
 }
@@ -855,8 +1130,8 @@ export function usePurchaseWishlistItem() {
       );
       return res.data;
     },
-    onSuccess: async () => {
-      await invalidateWishlistQueries(queryClient);
+    onSuccess: () => {
+      void invalidateWishlistQueries(queryClient);
     },
   });
 }
@@ -867,8 +1142,32 @@ export function useDeleteWishlistItem() {
     mutationFn: async (id: string) => {
       await apiRequest<void>(`/wishlist/${id}`, { method: 'DELETE' });
     },
-    onSuccess: async () => {
-      await invalidateWishlistQueries(queryClient);
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.wishlist.all });
+      const previousWishlists = queryClient.getQueriesData<WishlistListResponse>({
+        queryKey: queryKeys.wishlist.all,
+      });
+
+      queryClient.setQueriesData<WishlistListResponse>(
+        { queryKey: queryKeys.wishlist.all },
+        (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          const nextData = old.data.filter((item) => item.id !== id);
+          if (nextData.length === old.data.length) return old;
+          return {
+            ...old,
+            data: nextData,
+          };
+        },
+      );
+
+      return { previousWishlists };
+    },
+    onError: (_err, _vars, context) => {
+      restoreSnapshots(queryClient, context?.previousWishlists);
+    },
+    onSettled: () => {
+      void invalidateWishlistQueries(queryClient);
     },
   });
 }

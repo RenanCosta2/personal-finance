@@ -5,10 +5,19 @@ import { cn } from '@/lib/utils';
 interface MonthSelectorProps {
   month: string;
   onChange: (nextMonth: string) => void;
+  onPrefetchMonth?: (targetMonth: string) => void;
   className?: string;
 }
 
-export function MonthSelector({ month, onChange, className }: MonthSelectorProps) {
+export function MonthSelector({
+  month,
+  onChange,
+  onPrefetchMonth,
+  className,
+}: MonthSelectorProps) {
+  const prevMonth = shiftYearMonth(month, -1);
+  const nextMonth = shiftYearMonth(month, 1);
+
   return (
     <div
       className={cn(
@@ -18,7 +27,9 @@ export function MonthSelector({ month, onChange, className }: MonthSelectorProps
     >
       <button
         type="button"
-        onClick={() => onChange(shiftYearMonth(month, -1))}
+        onClick={() => onChange(prevMonth)}
+        onMouseEnter={() => onPrefetchMonth?.(prevMonth)}
+        onFocus={() => onPrefetchMonth?.(prevMonth)}
         aria-label="Mês anterior"
         className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
       >
@@ -32,7 +43,9 @@ export function MonthSelector({ month, onChange, className }: MonthSelectorProps
 
       <button
         type="button"
-        onClick={() => onChange(shiftYearMonth(month, 1))}
+        onClick={() => onChange(nextMonth)}
+        onMouseEnter={() => onPrefetchMonth?.(nextMonth)}
+        onFocus={() => onPrefetchMonth?.(nextMonth)}
         aria-label="Próximo mês"
         className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
       >

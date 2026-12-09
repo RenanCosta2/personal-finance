@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -30,7 +31,7 @@ import {
 } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCalendar } from '@/hooks/use-finance-queries';
+import { calendarQueryOptions, useCalendar } from '@/hooks/use-finance-queries';
 import {
   formatCurrency,
   formatCurrencyCompact,
@@ -132,7 +133,14 @@ export function CalendarPage() {
   const [newEventModalOpen, setNewEventModalOpen] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
 
+  const queryClient = useQueryClient();
   const calendarQuery = useCalendar(month);
+  const handlePrefetchMonth = useCallback(
+    (targetMonth: string) => {
+      void queryClient.prefetchQuery(calendarQueryOptions(targetMonth));
+    },
+    [queryClient],
+  );
   const data = calendarQuery.data;
   const isInitialLoading = calendarQuery.isPending && !data;
   const isUpdating =
@@ -194,7 +202,11 @@ export function CalendarPage() {
 
         <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end lg:gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <MonthSelector month={month} onChange={setMonth} />
+            <MonthSelector
+              month={month}
+              onChange={setMonth}
+              onPrefetchMonth={handlePrefetchMonth}
+            />
             {isUpdating && (
               <Loader2
                 className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)] lg:hidden"

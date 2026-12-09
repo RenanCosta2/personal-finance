@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -57,6 +58,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
 import { useTheme } from '@/contexts/theme-context';
 import {
+  dashboardCashflowQueryOptions,
+  dashboardSummaryQueryOptions,
   useAccounts,
   useCategories,
   useCreditCards,
@@ -267,8 +270,26 @@ export function DashboardPage() {
     setPaymentMethods([]);
   };
 
+  const queryClient = useQueryClient();
   const cashflowEndMonth = useMemo(() => shiftYearMonth(month, 3), [month]);
   const selectedMonthLabel = useMemo(() => formatYearMonthShort(month), [month]);
+
+  const handlePrefetchMonth = useCallback(
+    (targetMonth: string) => {
+      void queryClient.prefetchQuery(
+        dashboardSummaryQueryOptions(targetMonth, dateMode, dashboardFilters),
+      );
+      void queryClient.prefetchQuery(
+        dashboardCashflowQueryOptions(
+          7,
+          shiftYearMonth(targetMonth, 3),
+          dateMode,
+          dashboardFilters,
+        ),
+      );
+    },
+    [queryClient, dateMode, dashboardFilters],
+  );
 
   const summaryQuery = useDashboardSummary(month, dateMode, dashboardFilters);
   const cashflowQuery = useDashboardCashflow(7, cashflowEndMonth, dateMode, dashboardFilters);
@@ -349,6 +370,7 @@ export function DashboardPage() {
             <MonthSelector
               month={month}
               onChange={setMonth}
+              onPrefetchMonth={handlePrefetchMonth}
               className="flex-1 sm:flex-initial justify-between"
             />
 
