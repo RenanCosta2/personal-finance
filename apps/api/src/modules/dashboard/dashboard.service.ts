@@ -373,37 +373,118 @@ export async function getDashboardSummary(
   const expenseTotal = expenseConfirmed + expensePending;
 
   const statementIds = statements.map((s) => s.id);
+
+  const hasInitialBalance =
+    userBalance !== null &&
+    userBalance.initialBalanceCents !== null &&
+    userBalance.initialBalanceOn !== null;
+
+  const todayUtcIso = getTodayUtcIso();
+  const todayUtcDate = parseIsoDateToUtc(todayUtcIso);
+  const periodEndDate = range.to;
+  const maxEndDate =
+    todayUtcDate.getTime() >= periodEndDate.getTime()
+      ? todayUtcDate
+      : periodEndDate;
+  const maxEndIso = formatUtcDateToIso(maxEndDate);
+
+  const initialBalanceCents = hasInitialBalance
+    ? userBalance.initialBalanceCents!
+    : null;
+  const initialBalanceOn = hasInitialBalance
+    ? userBalance.initialBalanceOn!
+    : null;
+  const initialBalanceOnIso = initialBalanceOn
+    ? formatUtcDateToIso(initialBalanceOn)
+    : null;
+
+  const shouldQueryNetWorth =
+    initialBalanceOn !== null &&
+    initialBalanceOn.getTime() <= maxEndDate.getTime();
+
+  interface NetWorthDeltaRow {
+    current_confirmed_delta: bigint;
+    period_confirmed_delta: bigint;
+    period_pending_delta: bigint;
+  }
+
+  const [statementGroups, netWorthRows] = await Promise.all([
+    statementIds.length > 0
+      ? prisma.transaction.groupBy({
+          by: ['statementId'],
+          where: {
+            userId,
+            statementId: { in: statementIds },
+            deletedAt: null,
+            status: { not: 'CANCELLED' },
+          },
+          _sum: {
+            amountCents: true,
+          },
+          _count: {
+            _all: true,
+          },
+        })
+      : Promise.resolve([]),
+    shouldQueryNetWorth && initialBalanceOnIso
+      ? prisma.$queryRaw<NetWorthDeltaRow[]>`
+          SELECT
+            COALESCE(
+              SUM(
+                CASE
+                  WHEN status = 'CONFIRMED' AND settlement_on <= ${todayUtcIso}::date
+                  THEN CASE WHEN type = 'INCOME' THEN amount_cents ELSE -amount_cents END
+                  ELSE 0
+                END
+              ),
+              0
+            )::bigint AS current_confirmed_delta,
+            COALESCE(
+              SUM(
+                CASE
+                  WHEN status = 'CONFIRMED' AND settlement_on <= ${range.toIso}::date
+                  THEN CASE WHEN type = 'INCOME' THEN amount_cents ELSE -amount_cents END
+                  ELSE 0
+                END
+              ),
+              0
+            )::bigint AS period_confirmed_delta,
+            COALESCE(
+              SUM(
+                CASE
+                  WHEN status = 'PENDING' AND settlement_on <= ${range.toIso}::date
+                  THEN CASE WHEN type = 'INCOME' THEN amount_cents ELSE -amount_cents END
+                  ELSE 0
+                END
+              ),
+              0
+            )::bigint AS period_pending_delta
+          FROM transactions
+          WHERE user_id = ${userId}::uuid
+            AND deleted_at IS NULL
+            AND status <> 'CANCELLED'
+            AND amount_cents IS NOT NULL
+            AND settlement_on >= ${initialBalanceOnIso}::date
+            AND settlement_on <= ${maxEndIso}::date
+        `
+      : Promise.resolve([]),
+  ]);
+
   const statementTotals = new Map<
     string,
     { totalAmountCents: bigint; itemsCount: number }
   >();
 
-  if (statementIds.length > 0) {
-    const statementTxs = await prisma.transaction.findMany({
-      where: {
-        userId,
-        statementId: { in: statementIds },
-        deletedAt: null,
-        status: { not: 'CANCELLED' },
-      },
-      select: {
-        statementId: true,
-        amountCents: true,
-      },
+  for (const row of statementGroups) {
+    if (!row.statementId) continue;
+    const itemsCount =
+      typeof row._count === 'object' && row._count !== null
+        ? (row._count._all ?? 0)
+        : 0;
+    statementTotals.set(row.statementId, {
+      totalAmountCents: row._sum?.amountCents ?? 0n,
+      itemsCount,
     });
-
-    for (const stx of statementTxs) {
-      if (!stx.statementId) continue;
-      const entry = statementTotals.get(stx.statementId) ?? {
-        totalAmountCents: 0n,
-        itemsCount: 0,
-      };
-      entry.itemsCount += 1;
-      if (stx.amountCents !== null) {
-        entry.totalAmountCents += stx.amountCents;
-      }
-      statementTotals.set(stx.statementId, entry);
-    }
   }
 
   const statementItems: DashboardStatementItemDto[] = statements.map((st) => {
@@ -426,63 +507,19 @@ export async function getDashboardSummary(
 
   let netWorth: DashboardNetWorthDto | null = null;
   if (
-    userBalance &&
-    userBalance.initialBalanceCents !== null &&
-    userBalance.initialBalanceOn !== null
+    initialBalanceCents !== null &&
+    initialBalanceOnIso !== null
   ) {
-    const initialBalanceCents = userBalance.initialBalanceCents;
-    const initialBalanceOn = userBalance.initialBalanceOn;
-    const todayUtcDate = parseIsoDateToUtc(getTodayUtcIso());
-    const periodEndDate = range.to;
-    const maxEndDate =
-      todayUtcDate.getTime() >= periodEndDate.getTime()
-        ? todayUtcDate
-        : periodEndDate;
-
-    let currentConfirmedDelta = 0n;
-    let periodConfirmedDelta = 0n;
-    let periodPendingDelta = 0n;
-
-    if (initialBalanceOn.getTime() <= maxEndDate.getTime()) {
-      const netWorthTxs = await prisma.transaction.findMany({
-        where: {
-          userId,
-          deletedAt: null,
-          status: { not: 'CANCELLED' },
-          settlementOn: {
-            gte: initialBalanceOn,
-            lte: maxEndDate,
-          },
-        },
-        select: {
-          type: true,
-          status: true,
-          amountCents: true,
-          settlementOn: true,
-        },
-      });
-
-      const todayMs = todayUtcDate.getTime();
-      const periodEndMs = periodEndDate.getTime();
-
-      for (const ntx of netWorthTxs) {
-        if (ntx.amountCents === null) continue;
-        const signedAmount =
-          ntx.type === 'INCOME' ? ntx.amountCents : -ntx.amountCents;
-        const settleMs = ntx.settlementOn.getTime();
-
-        if (ntx.status === 'CONFIRMED') {
-          if (settleMs <= todayMs) {
-            currentConfirmedDelta += signedAmount;
-          }
-          if (settleMs <= periodEndMs) {
-            periodConfirmedDelta += signedAmount;
-          }
-        } else if (ntx.status === 'PENDING' && settleMs <= periodEndMs) {
-          periodPendingDelta += signedAmount;
-        }
-      }
-    }
+    const aggRow = netWorthRows[0];
+    const currentConfirmedDelta = aggRow
+      ? BigInt(aggRow.current_confirmed_delta)
+      : 0n;
+    const periodConfirmedDelta = aggRow
+      ? BigInt(aggRow.period_confirmed_delta)
+      : 0n;
+    const periodPendingDelta = aggRow
+      ? BigInt(aggRow.period_pending_delta)
+      : 0n;
 
     const currentBalance = initialBalanceCents + currentConfirmedDelta;
     const periodEndConfirmed = initialBalanceCents + periodConfirmedDelta;
@@ -490,7 +527,7 @@ export async function getDashboardSummary(
 
     netWorth = {
       initialBalanceCents: toSignedSafeNumberCents(initialBalanceCents),
-      initialBalanceOn: formatUtcDateToIso(initialBalanceOn),
+      initialBalanceOn: initialBalanceOnIso,
       currentBalanceCents: toSignedSafeNumberCents(currentBalance),
       periodEndConfirmedBalanceCents:
         toSignedSafeNumberCents(periodEndConfirmed),

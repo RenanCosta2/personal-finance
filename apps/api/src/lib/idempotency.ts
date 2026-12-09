@@ -73,51 +73,10 @@ export async function withIdempotency<T>(params: {
     params.body,
   );
   const now = new Date();
-
-  const existing = await prisma.idempotencyKey.findUnique({
-    where: {
-      userId_key: {
-        userId: params.userId,
-        key: rawKey,
-      },
-    },
-  });
-
-  if (existing) {
-    if (existing.expiresAt > now) {
-      if (existing.requestHash !== requestHash) {
-        throw conflict(
-          'Idempotency-Key já utilizada anteriormente com outro payload.',
-        );
-      }
-
-      if (existing.responseStatus !== null) {
-        return {
-          statusCode: existing.responseStatus,
-          body: existing.responseBody as T,
-          replayed: true,
-        };
-      }
-
-      throw conflict(
-        'Requisição com esta Idempotency-Key ainda está em processamento.',
-      );
-    }
-
-    await prisma.idempotencyKey.deleteMany({
-      where: {
-        userId: params.userId,
-        key: rawKey,
-        expiresAt: { lte: now },
-      },
-    });
-  }
-
   const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS);
 
-  let lockRecordId: string;
-  try {
-    const created = await prisma.idempotencyKey.create({
+  const tryCreateLock = () =>
+    prisma.idempotencyKey.create({
       data: {
         userId: params.userId,
         key: rawKey,
@@ -126,41 +85,95 @@ export async function withIdempotency<T>(params: {
         requestHash,
         expiresAt,
       },
+      select: { id: true },
     });
+
+  const handleExistingConflict = async (
+    allowExpiredRetry: boolean,
+  ): Promise<
+    { kind: 'replay'; result: IdempotentResult<T> } | { kind: 'lock'; id: string }
+  > => {
+    const existing = await prisma.idempotencyKey.findUnique({
+      where: {
+        userId_key: {
+          userId: params.userId,
+          key: rawKey,
+        },
+      },
+    });
+
+    if (existing) {
+      if (existing.expiresAt > now) {
+        if (existing.requestHash !== requestHash) {
+          throw conflict(
+            'Idempotency-Key já utilizada anteriormente com outro payload.',
+          );
+        }
+
+        if (existing.responseStatus !== null) {
+          return {
+            kind: 'replay',
+            result: {
+              statusCode: existing.responseStatus,
+              body: existing.responseBody as T,
+              replayed: true,
+            },
+          };
+        }
+
+        throw conflict(
+          'Requisição com esta Idempotency-Key ainda está em processamento.',
+        );
+      }
+
+      if (allowExpiredRetry) {
+        await prisma.idempotencyKey.deleteMany({
+          where: {
+            userId: params.userId,
+            key: rawKey,
+            expiresAt: { lte: now },
+          },
+        });
+      }
+    }
+
+    if (allowExpiredRetry) {
+      try {
+        const recreated = await tryCreateLock();
+        return { kind: 'lock', id: recreated.id };
+      } catch (retryError) {
+        if (
+          retryError instanceof Prisma.PrismaClientKnownRequestError &&
+          retryError.code === 'P2002'
+        ) {
+          return handleExistingConflict(false);
+        }
+        throw retryError;
+      }
+    }
+
+    throw conflict(
+      'Requisição concorrente com a mesma Idempotency-Key em andamento.',
+    );
+  };
+
+  let lockRecordId: string;
+  try {
+    const created = await tryCreateLock();
     lockRecordId = created.id;
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      const concurrent = await prisma.idempotencyKey.findUnique({
-        where: {
-          userId_key: {
-            userId: params.userId,
-            key: rawKey,
-          },
-        },
-      });
-
-      if (concurrent && concurrent.requestHash !== requestHash) {
-        throw conflict(
-          'Idempotency-Key já utilizada anteriormente com outro payload.',
-        );
+      const resolution = await handleExistingConflict(true);
+      if (resolution.kind === 'replay') {
+        return resolution.result;
       }
-
-      if (concurrent && concurrent.responseStatus !== null) {
-        return {
-          statusCode: concurrent.responseStatus,
-          body: concurrent.responseBody as T,
-          replayed: true,
-        };
-      }
-
-      throw conflict(
-        'Requisição concorrente com a mesma Idempotency-Key em andamento.',
-      );
+      lockRecordId = resolution.id;
+    } else {
+      throw error;
     }
-    throw error;
   }
 
   try {

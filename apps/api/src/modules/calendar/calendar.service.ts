@@ -145,30 +145,32 @@ export async function getMonthlyCalendar(
   >();
 
   if (statementIds.length > 0) {
-    const statementTxs = await prisma.transaction.findMany({
+    const statementGroups = await prisma.transaction.groupBy({
+      by: ['statementId'],
       where: {
         userId,
         statementId: { in: statementIds },
         deletedAt: null,
         status: { not: 'CANCELLED' },
       },
-      select: {
-        statementId: true,
+      _sum: {
         amountCents: true,
+      },
+      _count: {
+        _all: true,
       },
     });
 
-    for (const stx of statementTxs) {
-      if (!stx.statementId) continue;
-      const entry = statementTotals.get(stx.statementId) ?? {
-        totalAmountCents: 0n,
-        itemsCount: 0,
-      };
-      entry.itemsCount += 1;
-      if (stx.amountCents !== null) {
-        entry.totalAmountCents += stx.amountCents;
-      }
-      statementTotals.set(stx.statementId, entry);
+    for (const row of statementGroups) {
+      if (!row.statementId) continue;
+      const itemsCount =
+        typeof row._count === 'object' && row._count !== null
+          ? (row._count._all ?? 0)
+          : 0;
+      statementTotals.set(row.statementId, {
+        totalAmountCents: row._sum?.amountCents ?? 0n,
+        itemsCount,
+      });
     }
   }
 

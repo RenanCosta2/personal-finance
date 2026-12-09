@@ -76,7 +76,7 @@ export async function recurrencesRoutes(app: FastifyInstance): Promise<void> {
       const data = await materializeUserRecurrences(
         request.user.sub,
         body.until,
-        { enforceMaxLimit: true },
+        { enforceMaxLimit: true, force: true },
       );
       return reply.status(200).send({ data });
     },

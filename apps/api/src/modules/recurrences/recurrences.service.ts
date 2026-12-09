@@ -93,6 +93,61 @@ const paidStatementFilter: Prisma.TransactionWhereInput = {
   statement: { status: 'PAID' },
 };
 
+const MATERIALIZATION_CACHE_TTL_MS = 5 * 60_000;
+const MATERIALIZATION_CACHE_MAX_SIZE = 2000;
+
+interface MaterializationCacheEntry {
+  maxUntilIso: string;
+  expiresAt: number;
+}
+
+interface InFlightMaterialization {
+  untilIso: string;
+  promise: Promise<MaterializationResultDto>;
+}
+
+const materializationCache = new Map<string, MaterializationCacheEntry>();
+const inFlightByUser = new Map<string, InFlightMaterialization>();
+const cacheVersionByUser = new Map<string, number>();
+
+const materializationStats = {
+  dbExecutions: 0,
+  cacheHits: 0,
+  inFlightDedups: 0,
+};
+
+export function getRecurrenceMaterializationCacheStats(): {
+  dbExecutions: number;
+  cacheHits: number;
+  inFlightDedups: number;
+} {
+  return { ...materializationStats };
+}
+
+function pruneMaterializationCache(nowMs: number): void {
+  if (materializationCache.size <= MATERIALIZATION_CACHE_MAX_SIZE) {
+    return;
+  }
+
+  for (const [key, entry] of materializationCache.entries()) {
+    if (entry.expiresAt <= nowMs) {
+      materializationCache.delete(key);
+    }
+  }
+
+  if (materializationCache.size > MATERIALIZATION_CACHE_MAX_SIZE) {
+    materializationCache.clear();
+    cacheVersionByUser.clear();
+  }
+}
+
+export function invalidateRecurrenceMaterializationCache(userId: string): void {
+  const nextVersion = (cacheVersionByUser.get(userId) ?? 0) + 1;
+  cacheVersionByUser.set(userId, nextVersion);
+  materializationCache.delete(userId);
+  inFlightByUser.delete(userId);
+}
+
 export interface RecurrenceRuleDto {
   id: string;
   type: TransactionType;
@@ -522,6 +577,8 @@ export async function createRecurrence(
     { maxWait: 10_000, timeout: 15_000 },
   );
 
+  invalidateRecurrenceMaterializationCache(userId);
+
   return toRecurrenceDto(created);
 }
 
@@ -767,6 +824,8 @@ export async function updateRecurrence(
     { maxWait: 10_000, timeout: 15_000 },
   );
 
+  invalidateRecurrenceMaterializationCache(userId);
+
   return {
     data: toRecurrenceDto(result.rule),
     sync: result.sync,
@@ -792,7 +851,7 @@ export async function deleteRecurrence(
     throw notFound('Regra de recorrência não encontrada.');
   }
 
-  return prisma.$transaction(
+  const deletedResult = await prisma.$transaction(
     async (tx) => {
       const now = new Date();
       await tx.recurrenceRule.update({
@@ -880,12 +939,16 @@ export async function deleteRecurrence(
     },
     { maxWait: 10_000, timeout: 15_000 },
   );
+
+  invalidateRecurrenceMaterializationCache(userId);
+
+  return deletedResult;
 }
 
 export async function materializeUserRecurrences(
   userId: string,
   untilIso?: string,
-  options?: { enforceMaxLimit?: boolean },
+  options?: { enforceMaxLimit?: boolean; force?: boolean },
 ): Promise<MaterializationResultDto> {
   const maxIso = getMaxMaterializationDateIso();
   const requestedUntilIso = untilIso ?? getEndOfCurrentUtcMonthIso();
@@ -900,19 +963,93 @@ export async function materializeUserRecurrences(
     effectiveUntilIso = maxIso;
   }
 
-  const untilDate = parseIsoDateToUtc(effectiveUntilIso);
+  const force = options?.force === true;
+  const nowMs = Date.now();
 
-  const rules = await prisma.recurrenceRule.findMany({
-    where: {
+  if (!force) {
+    const cached = materializationCache.get(userId);
+    if (
+      cached &&
+      cached.expiresAt > nowMs &&
+      cached.maxUntilIso >= effectiveUntilIso
+    ) {
+      materializationStats.cacheHits += 1;
+      return {
+        until: effectiveUntilIso,
+        createdCount: 0,
+        skippedCount: 0,
+      };
+    }
+
+    const inFlight = inFlightByUser.get(userId);
+    if (inFlight && inFlight.untilIso >= effectiveUntilIso) {
+      materializationStats.inFlightDedups += 1;
+      await inFlight.promise;
+      return {
+        until: effectiveUntilIso,
+        createdCount: 0,
+        skippedCount: 0,
+      };
+    }
+  }
+
+  const startVersion = cacheVersionByUser.get(userId) ?? 0;
+
+  const executionPromise = (async (): Promise<MaterializationResultDto> => {
+    materializationStats.dbExecutions += 1;
+    const untilDate = parseIsoDateToUtc(effectiveUntilIso);
+
+    const rules = await prisma.recurrenceRule.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        isActive: true,
+        startOn: { lte: untilDate },
+      },
+      include: {
+        creditCard: true,
+      },
+    });
+
+    const result = await materializeRulesBatch(
+      prisma,
       userId,
-      deletedAt: null,
-      isActive: true,
-      startOn: { lte: untilDate },
-    },
-    include: {
-      creditCard: true,
-    },
-  });
+      rules,
+      effectiveUntilIso,
+    );
 
-  return materializeRulesBatch(prisma, userId, rules, effectiveUntilIso);
+    if ((cacheVersionByUser.get(userId) ?? 0) === startVersion) {
+      const finishMs = Date.now();
+      pruneMaterializationCache(finishMs);
+      const prev = materializationCache.get(userId);
+      const maxUntilIso =
+        prev &&
+        prev.expiresAt > finishMs &&
+        prev.maxUntilIso > effectiveUntilIso
+          ? prev.maxUntilIso
+          : effectiveUntilIso;
+      materializationCache.set(userId, {
+        maxUntilIso,
+        expiresAt: finishMs + MATERIALIZATION_CACHE_TTL_MS,
+      });
+    }
+
+    return result;
+  })();
+
+  const currentInFlight = inFlightByUser.get(userId);
+  if (!currentInFlight || effectiveUntilIso >= currentInFlight.untilIso) {
+    inFlightByUser.set(userId, {
+      untilIso: effectiveUntilIso,
+      promise: executionPromise,
+    });
+  }
+
+  try {
+    return await executionPromise;
+  } finally {
+    if (inFlightByUser.get(userId)?.promise === executionPromise) {
+      inFlightByUser.delete(userId);
+    }
+  }
 }

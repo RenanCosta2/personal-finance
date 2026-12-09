@@ -248,7 +248,7 @@ export async function listTransactions(
   const skip = (query.page - 1) * query.pageSize;
 
   const [total, records, groupedTotals, undefinedAmountCount] =
-    await prisma.$transaction([
+    await Promise.all([
       prisma.transaction.count({ where }),
       prisma.transaction.findMany({
         where,
@@ -375,15 +375,15 @@ export async function createTransaction(
     );
   }
 
-  await assertCategoryAccess(prisma, userId, input.categoryId);
-
-  if (input.accountId) {
-    await assertAccountOwnership(prisma, userId, input.accountId);
-  }
-
-  const creditCard = input.creditCardId
-    ? await assertCreditCardOwnership(prisma, userId, input.creditCardId)
-    : null;
+  const [, , creditCard] = await Promise.all([
+    assertCategoryAccess(prisma, userId, input.categoryId),
+    input.accountId
+      ? assertAccountOwnership(prisma, userId, input.accountId)
+      : Promise.resolve(null),
+    input.creditCardId
+      ? assertCreditCardOwnership(prisma, userId, input.creditCardId)
+      : Promise.resolve(null),
+  ]);
 
   const occurredOnDate = parseIsoDateToUtc(input.occurredOn);
 
@@ -466,12 +466,10 @@ export async function createInstallmentPurchase(
     input.totalInstallments,
   );
 
-  await assertCategoryAccess(prisma, userId, input.categoryId);
-  const creditCard = await assertCreditCardOwnership(
-    prisma,
-    userId,
-    input.creditCardId,
-  );
+  const [, creditCard] = await Promise.all([
+    assertCategoryAccess(prisma, userId, input.categoryId),
+    assertCreditCardOwnership(prisma, userId, input.creditCardId),
+  ]);
 
   const purchaseDate = parseIsoDateToUtc(input.purchaseOn);
   const periods = calculateInstallmentStatementPeriods(
@@ -614,17 +612,17 @@ export async function updateTransaction(
     );
   }
 
-  if (input.categoryId !== undefined) {
-    await assertCategoryAccess(prisma, userId, input.categoryId);
-  }
-
-  if (input.accountId) {
-    await assertAccountOwnership(prisma, userId, input.accountId);
-  }
-
-  const creditCard = nextCreditCardId
-    ? await assertCreditCardOwnership(prisma, userId, nextCreditCardId)
-    : null;
+  const [, , creditCard] = await Promise.all([
+    input.categoryId !== undefined
+      ? assertCategoryAccess(prisma, userId, input.categoryId)
+      : Promise.resolve(null),
+    input.accountId
+      ? assertAccountOwnership(prisma, userId, input.accountId)
+      : Promise.resolve(null),
+    nextCreditCardId
+      ? assertCreditCardOwnership(prisma, userId, nextCreditCardId)
+      : Promise.resolve(null),
+  ]);
 
   const nextOccurredOnIso =
     input.occurredOn ?? formatUtcDateToIso(existing.occurredOn);

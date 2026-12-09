@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
+import compress from '@fastify/compress';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import { env } from './config/env.js';
@@ -71,6 +72,11 @@ export async function buildServer(): Promise<FastifyInstance> {
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+  });
+
+  await app.register(compress, {
+    threshold: 1024,
+    encodings: ['br', 'gzip'],
   });
 
   await registerRateLimitPlugin(app);
