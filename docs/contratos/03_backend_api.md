@@ -1516,3 +1516,43 @@ Preserva **sempre** transações `CONFIRMED` e transações em fatura `PAID`. Ac
 | Testes Unitários | `npm test` | **37/37 aprovados** |
 | Testes de Integração (PostgreSQL real) | `npm test` | **26/26 aprovados** (22 anteriores + 4 novos: `DELETE` `PENDING_ONLY`/`ALL` com proteção `PAID`/`NONE` + herança `accountId`, e `PATCH` sincronizando metadados, agenda e pausa) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 12. Atualizações — Onda 6 (Performance, Redução de Round Trips & Compressão HTTP)
+
+Todas as otimizações da Onda 6 — Etapa 1 são **100% transparentes e retrocompatíveis** com os contratos JSON, precisão monetária em `BigInt`, isolamento multi-tenant `userId` e trilhas de auditoria (`audit_logs`).
+
+### 12.1 Cache em Memória + Deduplicação In-Flight para Materialização de Recorrências
+- **Módulo:** `apps/api/src/modules/recurrences/recurrences.service.ts`
+- `materializeUserRecurrences(userId, untilIso, options)` mantém um cache em memória por `userId` (`TTL = 5 min`, teto de segurança de `2000` entradas com poda automática) armazenando o maior horizonte `maxUntilIso` já materializado.
+- **Deduplicação in-flight:** requisições simultâneas para o mesmo `userId` (ex.: Dashboard chamando `GET /dashboard/summary` e `GET /dashboard/cashflow` em paralelo) compartilham a mesma `Promise` em andamento quando o horizonte em voo cobre o solicitado, eliminando queries duplicadas.
+- **Invalidação determinística:** `invalidateRecurrenceMaterializationCache(userId)` (com controle de versão/geração anti-race condition) é chamada automaticamente após commits de `createRecurrence`, `updateRecurrence` e `deleteRecurrence`.
+- **Bypass explícito:** `POST /api/v1/recurrences/materialize` passa `{ enforceMaxLimit: true, force: true }`, garantindo revalidação direta no banco quando acionado explicitamente pelo cliente.
+
+### 12.2 Eliminação de Round Trips Sequenciais em Idempotência e Transações
+- **`withIdempotency` (`apps/api/src/lib/idempotency.ts`):** no caminho feliz (chave nova), executa diretamente `prisma.idempotencyKey.create(...)` sem `findUnique` prévio — eliminando **1 round trip** em todo `POST /api/v1/transactions` e `POST /api/v1/transactions/installments`. Em caso de colisão `P2002`, consulta `findUnique` preservando integralmente o replay idempotente, o `409 CONFLICT` para payload divergente/concorrente e a limpeza + reuso automático de chaves expiradas.
+- **`listTransactions` (`apps/api/src/modules/transactions/transactions.service.ts`):** substituiu `prisma.$transaction([count, findMany, groupBy, count])` por `Promise.all([...])`, permitindo execução paralela das 4 leituras sem `BEGIN/COMMIT` serializado.
+- **`createTransaction`, `createInstallmentPurchase` e `updateTransaction`:** verificações independentes de ownership (`assertCategoryAccess`, `assertAccountOwnership`, `assertCreditCardOwnership`) executam em paralelo via `Promise.all`.
+
+### 12.3 Agregações SQL / `groupBy` e Paralelização no Dashboard e Calendário
+- **`GET /api/v1/dashboard/summary` (`dashboard.service.ts`):**
+  - Totais de faturas (`statements`) migrados de `findMany` para `prisma.transaction.groupBy({ by: ['statementId'], _sum: { amountCents: true }, _count: { _all: true } })`.
+  - Cálculo de patrimônio (`netWorth`) migrado de `findMany` (que trafegava todo o histórico desde `initialBalanceOn`) para uma **única query SQL parametrizada** (`prisma.$queryRaw` com `COALESCE(SUM(CASE ...), 0)::bigint`), retornando apenas 1 linha com os deltas exatos (`current_confirmed_delta`, `period_confirmed_delta`, `period_pending_delta`).
+  - A agregação de faturas (`groupBy`) e a agregação de patrimônio (`$queryRaw`) executam **em paralelo via `Promise.all`**.
+- **`GET /api/v1/calendar` (`calendar.service.ts`):**
+  - Totais de faturas (`STATEMENT_DUE` / `STATEMENT_CLOSING`) migrados de `findMany` para `prisma.transaction.groupBy({ by: ['statementId'], _sum: { amountCents: true }, _count: { _all: true } })`.
+
+### 12.4 Compressão HTTP (`@fastify/compress`)
+- Registrado `@fastify/compress` em `apps/api/src/server.ts` com `threshold: 1024` e `encodings: ['br', 'gzip']` antes do registro das rotas.
+- Respostas JSON acima de `1 KB` (ex.: `/api/v1/transactions`, `/api/v1/dashboard/*`, `/api/v1/calendar`, `/docs/json`) são comprimidas automaticamente quando o cliente envia `Accept-Encoding: br` ou `gzip`.
+
+### 12.5 Resultado das Validações Executadas (Onda 6 — Etapa 1)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **37/37 aprovados** |
+| Testes de Integração (PostgreSQL real) | `npm test` | **30/30 aprovados** (26 anteriores + 4 novos em `performance-wave6.integration.test.ts`: cache/invalidação/dedup in-flight de recorrências, `withIdempotency` otimizado + chave expirada, integridade de `netWorth` SQL + `statements` `groupBy`, compressão HTTP `gzip`) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
