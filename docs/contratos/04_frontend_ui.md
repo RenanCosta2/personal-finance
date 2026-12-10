@@ -535,7 +535,7 @@ Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calenda
   1. Linha 1 (`flex items-center justify-between gap-2`): data selecionada + badge `Hoje` e linha única compacta com contagem + totais inline (`↑ R$ ...` / `↓ R$ ...` quando > 0) à esquerda, e botão **`+ Novo`** (`h-8 px-3 text-xs`) à direita.
   2. Linha 2 (`showEventTabs`): barra de abas por tipo de evento (`role="tablist"`, `Todos`, `Faturas`, `Despesas`, `Receitas`) com pílulas confortáveis (`py-1.5 text-[11px]`).
 - **Lista central uniforme (`p-4`, `space-y-2.5`):** cards de evento (`STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION`) padronizados em `min-h-[90px] xl:h-[92px] flex flex-col justify-between`, empilhados com `space-y-2.5` fixo (sem `justify-between` esticado); `EmptyState` centralizado quando vazio.
-- **Rodapé de paginação confortável (`totalPages > 1`, `px-4 py-3`):** exibe intervalo (`X–Y de Z` em `text-xs tabular-nums`) à esquerda e botões táteis `h-9 w-9` (`<` / `>`) + pílulas numeradas `h-9 min-w-[36px] text-xs` (ou `Pág. X / Y` acima de 5 páginas) à direita.
+- **Rodapé de paginação confortável (`totalPages > 1`, `px-4 py-3`):** exibe intervalo (`X–Y de Z` em `text-xs tabular-nums`) à esquerda e padrão único `< Pág. X / Y >` à direita com botões táteis `h-9 w-9` (`<` / `>`) e indicador central `Pág. X / Y` (`px-2.5 text-xs tabular-nums`).
 
 ### 14.3 Validações do Ajuste de Calendário
 

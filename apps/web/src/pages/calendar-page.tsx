@@ -949,33 +949,9 @@ export function CalendarPage() {
                     <ChevronLeft className="h-4 w-4" />
                   </button>
 
-                  {totalPages <= 5 ? (
-                    Array.from({ length: totalPages }, (_, idx) => {
-                      const pageNum = idx + 1;
-                      const isCurrent = pageNum === safePage;
-                      return (
-                        <button
-                          key={pageNum}
-                          type="button"
-                          onClick={() => setEventsPage(pageNum)}
-                          aria-label={`Página ${pageNum}`}
-                          aria-current={isCurrent ? 'page' : undefined}
-                          className={cn(
-                            'flex h-9 min-w-[36px] items-center justify-center rounded-lg px-2 text-xs font-medium tabular-nums transition-colors cursor-pointer',
-                            isCurrent
-                              ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                              : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
-                          )}
-                        >
-                          {pageNum}
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <span className="px-2 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-                      Pág. {safePage} / {totalPages}
-                    </span>
-                  )}
+                  <span className="px-2.5 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                    Pág. {safePage} / {totalPages}
+                  </span>
 
                   <button
                     type="button"
