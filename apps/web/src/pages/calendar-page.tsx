@@ -620,52 +620,51 @@ export function CalendarPage() {
           </CardContent>
         </Card>
 
-        {/* Painel de Detalhes do Dia Selecionado (altura pareada ao calendário em xl+) */}
+        {/* Painel de Detalhes do Dia Selecionado (altura pareada ao calendário em xl+, sem scrollbar) */}
         <div className="xl:col-span-4 xl:relative">
           <Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">
-            <CardHeader className="shrink-0 border-b border-[var(--border)] p-4 sm:p-5 pb-3.5 sm:pb-4 space-y-0">
+            <CardHeader className="shrink-0 border-b border-[var(--border)] p-3.5 sm:p-4 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <CardTitle className="tabular-nums">
+                    <CardTitle className="text-sm sm:text-base tabular-nums">
                       {formatIsoDate(selectedDate)}
                     </CardTitle>
-                    {selectedDate === todayIso && <Badge variant="default">Hoje</Badge>}
+                    {selectedDate === todayIso && (
+                      <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+                        Hoje
+                      </Badge>
+                    )}
                   </div>
-                  <CardDescription className="mt-0.5 tabular-nums">
-                    {selectedDay
-                      ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'} neste dia`
-                      : 'Nenhum evento agendado'}
-                  </CardDescription>
-                </div>
-              </div>
-
-              {selectedDay &&
-                (selectedDay.incomeTotalCents > 0 || selectedDay.expenseTotalCents > 0) && (
-                  <div className="mt-2.5 flex items-center gap-3 text-xs tabular-nums">
-                    {selectedDay.incomeTotalCents > 0 && (
-                      <span className="flex items-center gap-1 font-medium text-[var(--income)]">
-                        <ArrowUpRight className="h-3.5 w-3.5" />
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                    <span>
+                      {selectedDay
+                        ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'}`
+                        : 'Nenhum evento'}
+                    </span>
+                    {selectedDay && selectedDay.incomeTotalCents > 0 && (
+                      <span className="inline-flex items-center gap-0.5 font-medium text-[var(--income)]">
+                        <ArrowUpRight className="h-3 w-3" />
                         {formatCurrencyCompact(selectedDay.incomeTotalCents)}
                       </span>
                     )}
-                    {selectedDay.expenseTotalCents > 0 && (
-                      <span className="flex items-center gap-1 font-medium text-[var(--expense)]">
-                        <ArrowDownRight className="h-3.5 w-3.5" />
+                    {selectedDay && selectedDay.expenseTotalCents > 0 && (
+                      <span className="inline-flex items-center gap-0.5 font-medium text-[var(--expense)]">
+                        <ArrowDownRight className="h-3 w-3" />
                         {formatCurrencyCompact(selectedDay.expenseTotalCents)}
                       </span>
                     )}
                   </div>
-                )}
+                </div>
 
-              <div className="pt-3">
                 <Button
                   size="sm"
-                  className="w-full"
+                  className="h-7 shrink-0 px-2.5 text-xs"
                   onClick={() => setNewEventModalOpen(true)}
+                  title="Novo evento neste dia"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Novo Evento neste Dia
+                  Novo
                 </Button>
               </div>
 
@@ -674,7 +673,7 @@ export function CalendarPage() {
                 <div
                   role="tablist"
                   aria-label="Filtrar eventos do dia por tipo"
-                  className="mt-3 flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1"
+                  className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5"
                 >
                   {availableTabs.map((tab) => {
                     const active = activeEventTab === tab.value;
@@ -686,7 +685,7 @@ export function CalendarPage() {
                         aria-selected={active}
                         onClick={() => handleSelectEventTab(tab.value)}
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
+                          'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
                           active
                             ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
                             : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
@@ -713,221 +712,224 @@ export function CalendarPage() {
             <CardContent className="flex flex-1 min-h-0 flex-col p-0">
               <div
                 ref={eventsListRef}
-                className="flex flex-1 min-h-0 max-h-[460px] flex-col overflow-y-auto overflow-x-hidden xl:max-h-none p-4"
+                className="flex flex-1 min-h-0 flex-col overflow-y-auto no-scrollbar overflow-x-hidden p-3"
               >
-              {!selectedDay || filteredEvents.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center py-4">
-                  <EmptyState
-                    icon={<CalendarDays className="h-5 w-5" />}
-                    title={dayEvents.length === 0 ? 'Dia livre' : 'Sem eventos nesta aba'}
-                    description={
-                      dayEvents.length === 0
-                        ? 'Nenhum lançamento ou evento de fatura nesta data. Use o botão acima para agendar um evento previsto ou indefinido.'
-                        : 'Nenhum evento deste tipo encontrado nesta data.'
-                    }
-                  />
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {paginatedEvents.map((ev) => {
-                    if (ev.kind === 'STATEMENT_DUE') {
+                {!selectedDay || filteredEvents.length === 0 ? (
+                  <div className="flex flex-1 items-center justify-center py-4">
+                    <EmptyState
+                      icon={<CalendarDays className="h-5 w-5" />}
+                      title={dayEvents.length === 0 ? 'Dia livre' : 'Sem eventos nesta aba'}
+                      description={
+                        dayEvents.length === 0
+                          ? 'Nenhum lançamento ou evento de fatura nesta data. Use o botão acima para agendar um evento previsto ou indefinido.'
+                          : 'Nenhum evento deste tipo encontrado nesta data.'
+                      }
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {paginatedEvents.map((ev) => {
+                      if (ev.kind === 'STATEMENT_DUE') {
+                        return (
+                          <div
+                            key={`due-${ev.id}`}
+                            className="min-w-0 rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-2.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
+                                  <CreditCard className="h-3.5 w-3.5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-semibold text-[var(--text)]">
+                                    Fatura · {ev.cardName}
+                                  </p>
+                                  <p className="truncate text-[10px] text-[var(--expense)]">
+                                    Vencimento · {ev.itemsCount}{' '}
+                                    {ev.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 text-xs font-semibold text-[var(--text)] tabular-nums">
+                                {formatCurrency(ev.totalAmountCents)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge
+                                variant={getStatementBadgeVariant(ev.status)}
+                                className="px-1.5 py-0 text-[10px] shrink-0"
+                              >
+                                {STATEMENT_STATUS_LABELS[ev.status]}
+                              </Badge>
+                              <Link
+                                to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
+                                className="shrink-0"
+                              >
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-[11px]"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Abrir / Pagar
+                                </Button>
+                              </Link>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (ev.kind === 'STATEMENT_CLOSING') {
+                        return (
+                          <div
+                            key={`closing-${ev.id}`}
+                            className="min-w-0 rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-2.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
+                                  <Receipt className="h-3.5 w-3.5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-semibold text-[var(--text)]">
+                                    Fechamento · {ev.cardName}
+                                  </p>
+                                  <p className="truncate text-[10px] text-[var(--text-muted)] tabular-nums">
+                                    Vencimento: {formatIsoDate(ev.dueOn)}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 text-xs font-semibold text-[var(--text)] tabular-nums">
+                                {formatCurrency(ev.totalAmountCents)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge variant="info" className="px-1.5 py-0 text-[10px]">
+                                Fechamento
+                              </Badge>
+                              <Link
+                                to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
+                                className="shrink-0 text-[11px] font-medium text-[var(--primary)] hover:underline"
+                              >
+                                Ver fatura
+                              </Link>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // TRANSACTION event (compact 2-row card)
                       return (
                         <div
-                          key={`due-${ev.id}`}
-                          className="min-w-0 rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-3 space-y-2"
+                          key={`tx-${ev.id}`}
+                          className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-2.5 space-y-1.5"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
-                                <CreditCard className="h-4 w-4" />
-                              </div>
+                              <span
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
+                                style={{ backgroundColor: ev.category.color || '#6366F1' }}
+                              >
+                                <DynamicCategoryIcon
+                                  name={ev.category.icon}
+                                  className="h-3.5 w-3.5"
+                                />
+                              </span>
                               <div className="min-w-0">
-                                <p className="text-xs font-semibold text-[var(--expense)]">
-                                  Vencimento de Fatura
-                                </p>
-                                <p className="truncate text-sm font-medium text-[var(--text)]">
-                                  {ev.cardName}
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <p className="truncate text-xs font-medium text-[var(--text)]">
+                                    {ev.description}
+                                  </p>
+                                  {ev.isRecurrent && (
+                                    <Repeat
+                                      className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
+                                      aria-label="Recorrente"
+                                    />
+                                  )}
+                                  {ev.installmentNumber && ev.totalInstallments && (
+                                    <Badge
+                                      variant="default"
+                                      className="px-1 py-0 text-[9px] leading-4 tabular-nums shrink-0"
+                                    >
+                                      {ev.installmentNumber}/{ev.totalInstallments}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="truncate text-[10px] text-[var(--text-muted)]">
+                                  {ev.category.name} · {PAYMENT_METHOD_LABELS[ev.paymentMethod]}
                                 </p>
                               </div>
                             </div>
+
+                            {ev.amountCents === null ? (
+                              <Badge
+                                variant="pending"
+                                className="px-1.5 py-0 text-[10px] shrink-0"
+                              >
+                                A definir
+                              </Badge>
+                            ) : (
+                              <span
+                                className={cn(
+                                  'shrink-0 text-xs font-semibold tabular-nums',
+                                  ev.type === 'INCOME'
+                                    ? 'text-[var(--income)]'
+                                    : 'text-[var(--expense)]',
+                                )}
+                              >
+                                {ev.type === 'INCOME' ? '+' : '-'}{' '}
+                                {formatCurrency(ev.amountCents)}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
                             <Badge
-                              variant={getStatementBadgeVariant(ev.status)}
-                              className="shrink-0"
+                              variant={
+                                ev.status === 'CONFIRMED'
+                                  ? 'income'
+                                  : ev.status === 'PENDING'
+                                    ? 'pending'
+                                    : 'muted'
+                              }
+                              className="px-1.5 py-0 text-[10px]"
                             >
-                              {STATEMENT_STATUS_LABELS[ev.status]}
+                              {TRANSACTION_STATUS_LABELS[ev.status]}
                             </Badge>
-                          </div>
 
-                          <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                            <span className="truncate text-[var(--text-muted)]">
-                              {ev.itemsCount}{' '}
-                              {ev.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
-                            </span>
-                            <span className="shrink-0 text-sm font-semibold text-[var(--text)]">
-                              {formatCurrency(ev.totalAmountCents)}
-                            </span>
-                          </div>
-
-                          <Link
-                            to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
-                            className="block"
-                          >
-                            <Button size="sm" variant="outline" className="w-full">
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              Abrir / Pagar Fatura
-                            </Button>
-                          </Link>
-                        </div>
-                      );
-                    }
-
-                    if (ev.kind === 'STATEMENT_CLOSING') {
-                      return (
-                        <div
-                          key={`closing-${ev.id}`}
-                          className="min-w-0 rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-3 space-y-2"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
-                                <Receipt className="h-4 w-4" />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-[var(--info)]">
-                                  Fechamento de Fatura
-                                </p>
-                                <p className="truncate text-sm font-medium text-[var(--text)]">
-                                  {ev.cardName}
-                                </p>
-                              </div>
-                            </div>
-                            <span className="text-xs font-semibold text-[var(--text)] tabular-nums shrink-0">
-                              {formatCurrency(ev.totalAmountCents)}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
-                            <span className="truncate">
-                              Vencimento: {formatIsoDate(ev.dueOn)}
-                            </span>
-                            <Link
-                              to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
-                              className="shrink-0 font-medium text-[var(--primary)] hover:underline"
-                            >
-                              Ver fatura
-                            </Link>
+                            {ev.status === 'PENDING' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() =>
+                                  setConfirmTarget({
+                                    id: ev.id,
+                                    description: ev.description,
+                                    type: ev.type,
+                                    amountCents: ev.amountCents,
+                                    settlementOn: ev.date,
+                                  })
+                                }
+                              >
+                                <CheckCircle2 className="h-3 w-3 text-[var(--income)]" />
+                                Confirmar
+                              </Button>
+                            )}
                           </div>
                         </div>
                       );
-                    }
-
-                    // TRANSACTION event
-                    return (
-                      <div
-                        key={`tx-${ev.id}`}
-                        className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
-                              style={{ backgroundColor: ev.category.color || '#6366F1' }}
-                            >
-                              <DynamicCategoryIcon
-                                name={ev.category.icon}
-                                className="h-4 w-4"
-                              />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="truncate text-sm font-medium text-[var(--text)] max-w-full">
-                                  {ev.description}
-                                </p>
-                                {ev.isRecurrent && (
-                                  <Badge
-                                    variant="outline"
-                                    className="px-1.5 py-0 text-[10px] shrink-0"
-                                  >
-                                    <Repeat className="h-2.5 w-2.5" />
-                                    Recorrente
-                                  </Badge>
-                                )}
-                                {ev.installmentNumber && ev.totalInstallments && (
-                                  <Badge
-                                    variant="default"
-                                    className="px-1.5 py-0 text-[10px] tabular-nums shrink-0"
-                                  >
-                                    {ev.installmentNumber}/{ev.totalInstallments}
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="truncate text-[11px] text-[var(--text-muted)]">
-                                {ev.category.name} · {PAYMENT_METHOD_LABELS[ev.paymentMethod]}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge
-                            variant={
-                              ev.status === 'CONFIRMED'
-                                ? 'income'
-                                : ev.status === 'PENDING'
-                                  ? 'pending'
-                                  : 'muted'
-                            }
-                          >
-                            {TRANSACTION_STATUS_LABELS[ev.status]}
-                          </Badge>
-
-                          {ev.amountCents === null ? (
-                            <Badge variant="pending">A definir</Badge>
-                          ) : (
-                            <span
-                              className={cn(
-                                'shrink-0 text-sm font-semibold tabular-nums',
-                                ev.type === 'INCOME'
-                                  ? 'text-[var(--income)]'
-                                  : 'text-[var(--expense)]',
-                              )}
-                            >
-                              {ev.type === 'INCOME' ? '+' : '-'}{' '}
-                              {formatCurrency(ev.amountCents)}
-                            </span>
-                          )}
-                        </div>
-
-                        {ev.status === 'PENDING' && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="w-full"
-                            onClick={() =>
-                              setConfirmTarget({
-                                id: ev.id,
-                                description: ev.description,
-                                type: ev.type,
-                                amountCents: ev.amountCents,
-                                settlementOn: ev.date,
-                              })
-                            }
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
-                            Confirmar Lançamento
-                          </Button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                    })}
+                  </div>
+                )}
               </div>
             </CardContent>
 
             {/* Rodapé fixo de paginação interna */}
             {totalPages > 1 && (
-              <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+              <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-3.5 py-2">
                 <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
                   {rangeStart}–{rangeEnd} de {filteredEvents.length}
                 </span>

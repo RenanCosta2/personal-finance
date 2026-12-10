@@ -529,12 +529,11 @@ Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calenda
 - **Painel de Detalhes do Dia Selecionado** envolvido em `<div className="xl:col-span-4 xl:relative">` com `<Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">`, igualando pixel a pixel a altura do calendário no Desktop `xl+` sem crescimento vertical infinito da página.
 - Em telas `< xl` (mobile/tablet), a área rolável interna de eventos limita o crescimento vertical em `max-h-[460px] overflow-y-auto xl:max-h-none`.
 
-### 14.2 Abas por Tipo de Evento, Paginação Interna & Refino Visual
-- **Cabeçalho fixo (`shrink-0`):** mantém data formatada, badge `Hoje`, total de eventos, resumo receitas/despesas do dia, botão `+ Novo Evento neste Dia` e barra compacta de abas (`role="tablist"`, rolável horizontalmente com `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento:
-  - `Todos` (`all`), `Faturas` (`statements`: `STATEMENT_DUE` + `STATEMENT_CLOSING`), `Despesas` (`expenses`) e `Receitas` (`incomes`), cada uma com contador em `tabular-nums`.
-- **Área central rolável (`flex-1 min-h-0 overflow-y-auto overflow-x-hidden`):** exibe páginas fixas de **`4` eventos por página** (`EVENTS_PER_PAGE = 4`), centraliza o `EmptyState` quando vazio e aplica `min-w-0`/`truncate` nos cards (`STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION`) para evitar overflow horizontal.
+### 14.2 Abas por Tipo de Evento, Cards Compactos (Sem Scrollbar) & Paginação Interna
+- **Cabeçalho compacto fixo (`shrink-0`):** data formatada + badge `Hoje` alinhados com o botão inline `+ Novo`, contador + resumo receitas/despesas numa única linha e barra compacta de abas (`role="tablist"`, rolável horizontalmente com `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento (`Todos`, `Faturas`, `Despesas` e `Receitas` com contador em `tabular-nums`).
+- **Cards compactos em 2 linhas (`4` eventos por página):** `STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION` compactados em 2 linhas (título + valor no topo; status + ação inline `Confirmar` / `Abrir / Pagar` embaixo), cabendo integralmente nos ~`445px` úteis da caixa pareada ao calendário de 5 ou 6 semanas **sem gerar scrollbar** (com `no-scrollbar` apenas como proteção em zoom extremo).
 - **Rodapé fixo de paginação (`totalPages > 1`):** exibe intervalo (`X–Y de Z`), botões `<` / `>` acessíveis e pílulas numeradas clicáveis (ou indicador compacto `Pág. X / Y` acima de 5 páginas).
-- **Sincronização de estado:** troca de `selectedDate` ou `month` reseta `activeEventTab = 'all'` e `eventsPage = 1`; troca de aba reseta `eventsPage = 1`; reduções na lista ajustam automaticamente aba e página para valores válidos e retornam o scroll interno ao topo.
+- **Sincronização de estado:** troca de `selectedDate` ou `month` reseta `activeEventTab = 'all'` e `eventsPage = 1`; troca de aba reseta `eventsPage = 1`; reduções na lista ajustam automaticamente aba e página para valores válidos.
 
 ### 14.3 Validações do Ajuste de Calendário
 
