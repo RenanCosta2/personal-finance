@@ -54,7 +54,13 @@ import type {
 } from '@/types/api';
 
 const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
-const EVENTS_PER_PAGE = 4;
+const DEFAULT_MOBILE_ITEMS_PER_PAGE = 4;
+const MIN_ITEMS_PER_PAGE = 3;
+const ESTIMATED_CARD_HEIGHT = 94;
+const CARD_GAP = 10;
+const LIST_PADDING_Y = 28;
+const PAGINATION_FOOTER_HEIGHT = 45;
+const XL_BREAKPOINT_PX = 1280;
 
 type DayEventTab = 'all' | 'statements' | 'expenses' | 'incomes';
 
@@ -139,6 +145,18 @@ export function CalendarPage() {
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
   const [activeEventTab, setActiveEventTab] = useState<DayEventTab>('all');
   const [eventsPage, setEventsPage] = useState<number>(1);
+  const [panelMetrics, setPanelMetrics] = useState<{
+    isDesktopXl: boolean;
+    fitNoFooter: number;
+    fitWithFooter: number;
+  }>({
+    isDesktopXl: false,
+    fitNoFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+    fitWithFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+  });
+
+  const panelWrapperRef = useRef<HTMLDivElement | null>(null);
+  const panelHeaderRef = useRef<HTMLDivElement | null>(null);
   const eventsListRef = useRef<HTMLDivElement | null>(null);
 
   const queryClient = useQueryClient();
@@ -239,17 +257,92 @@ export function CalendarPage() {
     return dayEvents.filter((ev) => ev.kind === 'TRANSACTION' && ev.type === 'INCOME');
   }, [dayEvents, activeEventTab]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredEvents.length / EVENTS_PER_PAGE));
+  // Mede a altura real disponível do painel pareado ao calendário (xl+) via ResizeObserver
+  // Observa wrapper externo + cabeçalho (nunca afetados pelo rodapé de paginação -> zero oscilação)
+  useEffect(() => {
+    const wrapperEl = panelWrapperRef.current;
+    const headerEl = panelHeaderRef.current;
+    if (!wrapperEl) return;
+
+    const recompute = () => {
+      const isDesktopXl = window.innerWidth >= XL_BREAKPOINT_PX;
+      if (!isDesktopXl) {
+        setPanelMetrics((prev) =>
+          !prev.isDesktopXl &&
+          prev.fitNoFooter === DEFAULT_MOBILE_ITEMS_PER_PAGE &&
+          prev.fitWithFooter === DEFAULT_MOBILE_ITEMS_PER_PAGE
+            ? prev
+            : {
+                isDesktopXl: false,
+                fitNoFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+                fitWithFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+              },
+        );
+        return;
+      }
+
+      const panelHeight = wrapperEl.clientHeight;
+      const headerHeight = headerEl?.offsetHeight ?? 0;
+      if (panelHeight <= 0) return;
+
+      // 2px para bordas superior e inferior do Card
+      const usableNoFooter = Math.max(0, panelHeight - headerHeight - LIST_PADDING_Y - 2);
+      const usableWithFooter = Math.max(0, usableNoFooter - PAGINATION_FOOTER_HEIGHT);
+
+      const fitNoFooter = Math.max(
+        MIN_ITEMS_PER_PAGE,
+        Math.floor((usableNoFooter + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP)),
+      );
+      const fitWithFooter = Math.max(
+        MIN_ITEMS_PER_PAGE,
+        Math.floor((usableWithFooter + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP)),
+      );
+
+      setPanelMetrics((prev) =>
+        prev.isDesktopXl === isDesktopXl &&
+        prev.fitNoFooter === fitNoFooter &&
+        prev.fitWithFooter === fitWithFooter
+          ? prev
+          : { isDesktopXl, fitNoFooter, fitWithFooter },
+      );
+    };
+
+    recompute();
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recompute) : null;
+    observer?.observe(wrapperEl);
+    if (headerEl) observer?.observe(headerEl);
+    window.addEventListener('resize', recompute);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', recompute);
+    };
+  }, [showEventTabs, month]);
+
+  const itemsPerPage = panelMetrics.isDesktopXl
+    ? filteredEvents.length <= panelMetrics.fitNoFooter
+      ? panelMetrics.fitNoFooter
+      : panelMetrics.fitWithFooter
+    : DEFAULT_MOBILE_ITEMS_PER_PAGE;
+
+  const totalPages = Math.max(1, Math.ceil(filteredEvents.length / itemsPerPage));
   const safePage = Math.min(eventsPage, totalPages);
 
   const paginatedEvents = useMemo(() => {
-    const start = (safePage - 1) * EVENTS_PER_PAGE;
-    return filteredEvents.slice(start, start + EVENTS_PER_PAGE);
-  }, [filteredEvents, safePage]);
+    const start = (safePage - 1) * itemsPerPage;
+    return filteredEvents.slice(start, start + itemsPerPage);
+  }, [filteredEvents, safePage, itemsPerPage]);
+
+  const isFullPaginatedPage =
+    panelMetrics.isDesktopXl &&
+    totalPages > 1 &&
+    paginatedEvents.length === itemsPerPage;
 
   const rangeStart =
-    filteredEvents.length === 0 ? 0 : (safePage - 1) * EVENTS_PER_PAGE + 1;
-  const rangeEnd = Math.min(safePage * EVENTS_PER_PAGE, filteredEvents.length);
+    filteredEvents.length === 0 ? 0 : (safePage - 1) * itemsPerPage + 1;
+  const rangeEnd = Math.min(safePage * itemsPerPage, filteredEvents.length);
 
   // Reseta aba e paginação ao trocar de dia ou mês
   useEffect(() => {
@@ -620,99 +713,101 @@ export function CalendarPage() {
           </CardContent>
         </Card>
 
-        {/* Painel de Detalhes do Dia Selecionado (altura pareada ao calendário em xl+, sem scrollbar) */}
-        <div className="xl:col-span-4 xl:relative">
+        {/* Painel de Detalhes do Dia Selecionado (altura pareada ao calendário em xl+, paginação dinâmica sem scrollbar) */}
+        <div ref={panelWrapperRef} className="xl:col-span-4 xl:relative">
           <Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">
-            <CardHeader className="shrink-0 border-b border-[var(--border)] p-3.5 sm:p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <CardTitle className="text-sm sm:text-base tabular-nums">
-                      {formatIsoDate(selectedDate)}
-                    </CardTitle>
-                    {selectedDate === todayIso && (
-                      <Badge variant="default" className="px-1.5 py-0 text-[10px]">
-                        Hoje
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                    <span>
-                      {selectedDay
-                        ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'}`
-                        : 'Nenhum evento'}
-                    </span>
-                    {selectedDay && selectedDay.incomeTotalCents > 0 && (
-                      <span className="inline-flex items-center gap-0.5 font-medium text-[var(--income)]">
-                        <ArrowUpRight className="h-3 w-3" />
-                        {formatCurrencyCompact(selectedDay.incomeTotalCents)}
+            <div ref={panelHeaderRef} className="shrink-0">
+              <CardHeader className="border-b border-[var(--border)] p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <CardTitle className="text-sm sm:text-base tabular-nums">
+                        {formatIsoDate(selectedDate)}
+                      </CardTitle>
+                      {selectedDate === todayIso && (
+                        <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+                          Hoje
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span>
+                        {selectedDay
+                          ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'}`
+                          : 'Nenhum evento'}
                       </span>
-                    )}
-                    {selectedDay && selectedDay.expenseTotalCents > 0 && (
-                      <span className="inline-flex items-center gap-0.5 font-medium text-[var(--expense)]">
-                        <ArrowDownRight className="h-3 w-3" />
-                        {formatCurrencyCompact(selectedDay.expenseTotalCents)}
-                      </span>
-                    )}
+                      {selectedDay && selectedDay.incomeTotalCents > 0 && (
+                        <span className="inline-flex items-center gap-0.5 font-medium text-[var(--income)]">
+                          <ArrowUpRight className="h-3 w-3" />
+                          {formatCurrencyCompact(selectedDay.incomeTotalCents)}
+                        </span>
+                      )}
+                      {selectedDay && selectedDay.expenseTotalCents > 0 && (
+                        <span className="inline-flex items-center gap-0.5 font-medium text-[var(--expense)]">
+                          <ArrowDownRight className="h-3 w-3" />
+                          {formatCurrencyCompact(selectedDay.expenseTotalCents)}
+                        </span>
+                      )}
+                    </div>
                   </div>
+
+                  <Button
+                    size="sm"
+                    className="h-7 shrink-0 px-2.5 text-xs"
+                    onClick={() => setNewEventModalOpen(true)}
+                    title="Novo evento neste dia"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Novo
+                  </Button>
                 </div>
 
-                <Button
-                  size="sm"
-                  className="h-7 shrink-0 px-2.5 text-xs"
-                  onClick={() => setNewEventModalOpen(true)}
-                  title="Novo evento neste dia"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Novo
-                </Button>
-              </div>
-
-              {/* Abas compactas de filtro por tipo de evento */}
-              {showEventTabs && (
-                <div
-                  role="tablist"
-                  aria-label="Filtrar eventos do dia por tipo"
-                  className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5"
-                >
-                  {availableTabs.map((tab) => {
-                    const active = activeEventTab === tab.value;
-                    return (
-                      <button
-                        key={tab.value}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => handleSelectEventTab(tab.value)}
-                        className={cn(
-                          'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
-                          active
-                            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
-                            : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
-                        )}
-                      >
-                        <span>{tab.label}</span>
-                        <span
+                {/* Abas compactas de filtro por tipo de evento */}
+                {showEventTabs && (
+                  <div
+                    role="tablist"
+                    aria-label="Filtrar eventos do dia por tipo"
+                    className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5"
+                  >
+                    {availableTabs.map((tab) => {
+                      const active = activeEventTab === tab.value;
+                      return (
+                        <button
+                          key={tab.value}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleSelectEventTab(tab.value)}
                           className={cn(
-                            'rounded-full px-1.5 py-0 text-[10px] leading-4',
+                            'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
                             active
-                              ? 'bg-[var(--primary-foreground)]/20 text-[var(--primary-foreground)]'
-                              : 'bg-[var(--surface-elevated)] text-[var(--text-muted)]',
+                              ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
+                              : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
                           )}
                         >
-                          {tab.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </CardHeader>
+                          <span>{tab.label}</span>
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0 text-[10px] leading-4',
+                              active
+                                ? 'bg-[var(--primary-foreground)]/20 text-[var(--primary-foreground)]'
+                                : 'bg-[var(--surface-elevated)] text-[var(--text-muted)]',
+                            )}
+                          >
+                            {tab.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardHeader>
+            </div>
 
             <CardContent className="flex flex-1 min-h-0 flex-col p-0">
               <div
                 ref={eventsListRef}
-                className="flex flex-1 min-h-0 flex-col overflow-y-auto no-scrollbar overflow-x-hidden p-3"
+                className="flex flex-1 min-h-0 max-h-[460px] flex-col overflow-y-auto no-scrollbar overflow-x-hidden xl:max-h-none p-3.5"
               >
                 {!selectedDay || filteredEvents.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-4">
@@ -727,30 +822,35 @@ export function CalendarPage() {
                     />
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div
+                    className={cn(
+                      'flex flex-col gap-2.5',
+                      isFullPaginatedPage && 'xl:h-full xl:justify-between',
+                    )}
+                  >
                     {paginatedEvents.map((ev) => {
                       if (ev.kind === 'STATEMENT_DUE') {
                         return (
                           <div
                             key={`due-${ev.id}`}
-                            className="min-w-0 rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-2.5 space-y-1.5"
+                            className="min-w-0 min-h-[90px] flex flex-col justify-between gap-2 rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
-                                  <CreditCard className="h-3.5 w-3.5" />
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
+                                  <CreditCard className="h-4 w-4" />
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-semibold text-[var(--text)]">
+                                  <p className="truncate text-[13px] font-semibold leading-tight text-[var(--text)]">
                                     Fatura · {ev.cardName}
                                   </p>
-                                  <p className="truncate text-[10px] text-[var(--expense)]">
+                                  <p className="mt-0.5 truncate text-[11px] text-[var(--expense)] tabular-nums">
                                     Vencimento · {ev.itemsCount}{' '}
                                     {ev.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
                                   </p>
                                 </div>
                               </div>
-                              <span className="shrink-0 text-xs font-semibold text-[var(--text)] tabular-nums">
+                              <span className="shrink-0 text-[13px] font-semibold text-[var(--text)] tabular-nums">
                                 {formatCurrency(ev.totalAmountCents)}
                               </span>
                             </div>
@@ -758,7 +858,7 @@ export function CalendarPage() {
                             <div className="flex items-center justify-between gap-2">
                               <Badge
                                 variant={getStatementBadgeVariant(ev.status)}
-                                className="px-1.5 py-0 text-[10px] shrink-0"
+                                className="px-2 py-0.5 text-[10px] shrink-0"
                               >
                                 {STATEMENT_STATUS_LABELS[ev.status]}
                               </Badge>
@@ -769,7 +869,7 @@ export function CalendarPage() {
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  className="h-6 px-2 text-[11px]"
+                                  className="h-7 px-2.5 text-[11px]"
                                 >
                                   <ExternalLink className="h-3 w-3" />
                                   Abrir / Pagar
@@ -784,34 +884,34 @@ export function CalendarPage() {
                         return (
                           <div
                             key={`closing-${ev.id}`}
-                            className="min-w-0 rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-2.5 space-y-1.5"
+                            className="min-w-0 min-h-[90px] flex flex-col justify-between gap-2 rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
-                                  <Receipt className="h-3.5 w-3.5" />
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
+                                  <Receipt className="h-4 w-4" />
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-semibold text-[var(--text)]">
+                                  <p className="truncate text-[13px] font-semibold leading-tight text-[var(--text)]">
                                     Fechamento · {ev.cardName}
                                   </p>
-                                  <p className="truncate text-[10px] text-[var(--text-muted)] tabular-nums">
+                                  <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] tabular-nums">
                                     Vencimento: {formatIsoDate(ev.dueOn)}
                                   </p>
                                 </div>
                               </div>
-                              <span className="shrink-0 text-xs font-semibold text-[var(--text)] tabular-nums">
+                              <span className="shrink-0 text-[13px] font-semibold text-[var(--text)] tabular-nums">
                                 {formatCurrency(ev.totalAmountCents)}
                               </span>
                             </div>
 
                             <div className="flex items-center justify-between gap-2">
-                              <Badge variant="info" className="px-1.5 py-0 text-[10px]">
+                              <Badge variant="info" className="px-2 py-0.5 text-[10px]">
                                 Fechamento
                               </Badge>
                               <Link
                                 to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
-                                className="shrink-0 text-[11px] font-medium text-[var(--primary)] hover:underline"
+                                className="shrink-0 text-xs font-medium text-[var(--primary)] hover:underline"
                               >
                                 Ver fatura
                               </Link>
@@ -820,26 +920,26 @@ export function CalendarPage() {
                         );
                       }
 
-                      // TRANSACTION event (compact 2-row card)
+                      // TRANSACTION event (confortável em 2 linhas, altura consistente ~90-94px)
                       return (
                         <div
                           key={`tx-${ev.id}`}
-                          className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-2.5 space-y-1.5"
+                          className="min-w-0 min-h-[90px] flex flex-col justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3"
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <span
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
                                 style={{ backgroundColor: ev.category.color || '#6366F1' }}
                               >
                                 <DynamicCategoryIcon
                                   name={ev.category.icon}
-                                  className="h-3.5 w-3.5"
+                                  className="h-4 w-4"
                                 />
                               </span>
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1 min-w-0">
-                                  <p className="truncate text-xs font-medium text-[var(--text)]">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <p className="truncate text-[13px] font-medium leading-tight text-[var(--text)]">
                                     {ev.description}
                                   </p>
                                   {ev.isRecurrent && (
@@ -851,13 +951,13 @@ export function CalendarPage() {
                                   {ev.installmentNumber && ev.totalInstallments && (
                                     <Badge
                                       variant="default"
-                                      className="px-1 py-0 text-[9px] leading-4 tabular-nums shrink-0"
+                                      className="px-1.5 py-0 text-[10px] leading-4 tabular-nums shrink-0"
                                     >
                                       {ev.installmentNumber}/{ev.totalInstallments}
                                     </Badge>
                                   )}
                                 </div>
-                                <p className="truncate text-[10px] text-[var(--text-muted)]">
+                                <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
                                   {ev.category.name} · {PAYMENT_METHOD_LABELS[ev.paymentMethod]}
                                 </p>
                               </div>
@@ -866,14 +966,14 @@ export function CalendarPage() {
                             {ev.amountCents === null ? (
                               <Badge
                                 variant="pending"
-                                className="px-1.5 py-0 text-[10px] shrink-0"
+                                className="px-2 py-0.5 text-[10px] shrink-0"
                               >
                                 A definir
                               </Badge>
                             ) : (
                               <span
                                 className={cn(
-                                  'shrink-0 text-xs font-semibold tabular-nums',
+                                  'shrink-0 text-[13px] font-semibold tabular-nums',
                                   ev.type === 'INCOME'
                                     ? 'text-[var(--income)]'
                                     : 'text-[var(--expense)]',
@@ -894,7 +994,7 @@ export function CalendarPage() {
                                     ? 'pending'
                                     : 'muted'
                               }
-                              className="px-1.5 py-0 text-[10px]"
+                              className="px-2 py-0.5 text-[10px]"
                             >
                               {TRANSACTION_STATUS_LABELS[ev.status]}
                             </Badge>
@@ -903,7 +1003,7 @@ export function CalendarPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="h-6 px-2 text-[11px]"
+                                className="h-7 px-2.5 text-[11px]"
                                 onClick={() =>
                                   setConfirmTarget({
                                     id: ev.id,
@@ -914,7 +1014,7 @@ export function CalendarPage() {
                                   })
                                 }
                               >
-                                <CheckCircle2 className="h-3 w-3 text-[var(--income)]" />
+                                <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
                                 Confirmar
                               </Button>
                             )}

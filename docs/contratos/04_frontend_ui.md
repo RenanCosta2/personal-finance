@@ -529,16 +529,17 @@ Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calenda
 - **Painel de Detalhes do Dia Selecionado** envolvido em `<div className="xl:col-span-4 xl:relative">` com `<Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">`, igualando pixel a pixel a altura do calendário no Desktop `xl+` sem crescimento vertical infinito da página.
 - Em telas `< xl` (mobile/tablet), a área rolável interna de eventos limita o crescimento vertical em `max-h-[460px] overflow-y-auto xl:max-h-none`.
 
-### 14.2 Abas por Tipo de Evento, Cards Compactos (Sem Scrollbar) & Paginação Interna
+### 14.2 Abas por Tipo de Evento, Paginação Dinâmica (`ResizeObserver`) & Preenchimento Vertical Equilibrado
 - **Cabeçalho compacto fixo (`shrink-0`):** data formatada + badge `Hoje` alinhados com o botão inline `+ Novo`, contador + resumo receitas/despesas numa única linha e barra compacta de abas (`role="tablist"`, rolável horizontalmente com `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento (`Todos`, `Faturas`, `Despesas` e `Receitas` com contador em `tabular-nums`).
-- **Cards compactos em 2 linhas (`4` eventos por página):** `STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION` compactados em 2 linhas (título + valor no topo; status + ação inline `Confirmar` / `Abrir / Pagar` embaixo), cabendo integralmente nos ~`445px` úteis da caixa pareada ao calendário de 5 ou 6 semanas **sem gerar scrollbar** (com `no-scrollbar` apenas como proteção em zoom extremo).
-- **Rodapé fixo de paginação (`totalPages > 1`):** exibe intervalo (`X–Y de Z`), botões `<` / `>` acessíveis e pílulas numeradas clicáveis (ou indicador compacto `Pág. X / Y` acima de 5 páginas).
-- **Sincronização de estado:** troca de `selectedDate` ou `month` reseta `activeEventTab = 'all'` e `eventsPage = 1`; troca de aba reseta `eventsPage = 1`; reduções na lista ajustam automaticamente aba e página para valores válidos.
+- **Cards confortáveis em 2 linhas (`min-h-[90px]` / ~`94px`):** `STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION` padronizados com ícones `32×32`, tipografia legível (`13px`/`11px`), padding `p-3` e ação inline (`Confirmar` / `Abrir / Pagar` / `Ver fatura`).
+- **Paginação dinâmica via `ResizeObserver` (Desktop `xl+`):** observa a altura real do wrapper pareado ao calendário (`panelWrapperRef`) e do cabeçalho (`panelHeaderRef`) — evitando qualquer oscilação ao montar/desmontar o rodapé — e calcula automaticamente `itemsPerPage = Math.max(3, Math.floor((availableHeight + gap) / (estimatedCardHeight + gap)))` (`4` em mobile/tablet `< xl`). Assim, meses de 4, 5 ou 6 semanas ajustam automaticamente a quantidade de cards por página (tipicamente `3`, `4` ou `5`) **sem scrollbar visível** e **sem espaço vazio sobrando**.
+- **Distribuição vertical equilibrada:** quando a página atual está cheia (`paginatedEvents.length === itemsPerPage && totalPages > 1`) no Desktop `xl+`, aplica `xl:h-full xl:justify-between` para alinhar visualmente o primeiro e o último card de ponta a ponta com o calendário, mantendo empilhamento natural (`gap-2.5`) quando há poucos eventos no dia.
+- **Rodapé fixo de paginação (`totalPages > 1`):** exibe intervalo (`X–Y de Z`), botões `<` / `>` acessíveis e pílulas numeradas clicáveis (ou indicador compacto `Pág. X / Y` acima de 5 páginas), reajustando `safePage` automaticamente ao trocar de mês (4 ↔ 5 ↔ 6 semanas), aba ou redimensionar a janela.
 
 ### 14.3 Validações do Ajuste de Calendário
 
 | Validação | Comando | Resultado |
 |---|---|---|
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
-| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `22.70 kB`, `index`: `292.26 kB`, CSS: `59.65 kB`) |
-| Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes**) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `24.08 kB`, `index`: `292.26 kB`, CSS: `59.75 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes** — etapa anterior sem alterações em `apps/api/`) |
