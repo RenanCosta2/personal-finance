@@ -37,17 +37,17 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all cursor-pointer whitespace-nowrap',
+              'inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-center transition-all cursor-pointer whitespace-nowrap',
               active
                 ? 'bg-[var(--surface)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]',
             )}
           >
-            <span>{option.label}</span>
+            <span className="truncate">{option.label}</span>
             {option.count !== undefined && (
               <span
                 className={cn(
-                  'rounded-full px-1.5 py-0.2 text-[10px] tabular-nums',
+                  'inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.2 text-[10px] tabular-nums',
                   active
                     ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
                     : 'bg-[var(--border)]/60 text-[var(--text-muted)]',

@@ -677,7 +677,7 @@ export function CalendarPage() {
                 <div
                   role="tablist"
                   aria-label="Filtrar eventos do dia por tipo"
-                  className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5"
+                  className="w-full flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5"
                 >
                   {availableTabs.map((tab) => {
                     const active = activeEventTab === tab.value;
@@ -689,7 +689,7 @@ export function CalendarPage() {
                         aria-selected={active}
                         onClick={() => handleSelectEventTab(tab.value)}
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
+                          'inline-flex flex-1 min-w-fit items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-all duration-150 cursor-pointer tabular-nums',
                           active
                             ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
                             : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
@@ -698,7 +698,7 @@ export function CalendarPage() {
                         <span>{tab.label}</span>
                         <span
                           className={cn(
-                            'rounded-full px-1.5 py-0 text-[10px] leading-4',
+                            'inline-flex items-center justify-center rounded-full px-1.5 py-0 text-[10px] leading-4',
                             active
                               ? 'bg-[var(--primary-foreground)]/20 text-[var(--primary-foreground)]'
                               : 'bg-[var(--surface-elevated)] text-[var(--text-muted)]',
