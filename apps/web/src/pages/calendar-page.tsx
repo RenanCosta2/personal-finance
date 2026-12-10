@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,6 +7,8 @@ import {
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   ExternalLink,
   Loader2,
@@ -52,6 +54,9 @@ import type {
 } from '@/types/api';
 
 const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
+const EVENTS_PER_PAGE = 4;
+
+type DayEventTab = 'all' | 'statements' | 'expenses' | 'incomes';
 
 interface CalendarGridCell {
   isoDate: string | null;
@@ -132,6 +137,9 @@ export function CalendarPage() {
 
   const [newEventModalOpen, setNewEventModalOpen] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
+  const [activeEventTab, setActiveEventTab] = useState<DayEventTab>('all');
+  const [eventsPage, setEventsPage] = useState<number>(1);
+  const eventsListRef = useRef<HTMLDivElement | null>(null);
 
   const queryClient = useQueryClient();
   const calendarQuery = useCalendar(month);
@@ -168,6 +176,114 @@ export function CalendarPage() {
 
   const selectedDay = daysByDate.get(selectedDate) ?? null;
   const summary = data?.summary;
+
+  const dayEvents = useMemo(() => selectedDay?.events ?? [], [selectedDay]);
+
+  const eventCounts = useMemo(() => {
+    let statements = 0;
+    let expenses = 0;
+    let incomes = 0;
+    for (const ev of dayEvents) {
+      if (ev.kind === 'STATEMENT_DUE' || ev.kind === 'STATEMENT_CLOSING') {
+        statements += 1;
+      } else if (ev.type === 'INCOME') {
+        incomes += 1;
+      } else {
+        expenses += 1;
+      }
+    }
+    return {
+      all: dayEvents.length,
+      statements,
+      expenses,
+      incomes,
+    };
+  }, [dayEvents]);
+
+  const availableTabs = useMemo(() => {
+    const tabs: Array<{ value: DayEventTab; label: string; count: number }> = [
+      { value: 'all', label: 'Todos', count: eventCounts.all },
+    ];
+    if (eventCounts.statements > 0) {
+      tabs.push({ value: 'statements', label: 'Faturas', count: eventCounts.statements });
+    }
+    if (eventCounts.expenses > 0) {
+      tabs.push({ value: 'expenses', label: 'Despesas', count: eventCounts.expenses });
+    }
+    if (eventCounts.incomes > 0) {
+      tabs.push({ value: 'incomes', label: 'Receitas', count: eventCounts.incomes });
+    }
+    return tabs;
+  }, [eventCounts]);
+
+  const distinctTypesCount =
+    (eventCounts.statements > 0 ? 1 : 0) +
+    (eventCounts.expenses > 0 ? 1 : 0) +
+    (eventCounts.incomes > 0 ? 1 : 0);
+
+  const showEventTabs =
+    dayEvents.length > 0 && (distinctTypesCount >= 2 || dayEvents.length > 1);
+
+  const filteredEvents = useMemo(() => {
+    if (activeEventTab === 'all') return dayEvents;
+    if (activeEventTab === 'statements') {
+      return dayEvents.filter(
+        (ev) => ev.kind === 'STATEMENT_DUE' || ev.kind === 'STATEMENT_CLOSING',
+      );
+    }
+    if (activeEventTab === 'expenses') {
+      return dayEvents.filter(
+        (ev) => ev.kind === 'TRANSACTION' && ev.type === 'EXPENSE',
+      );
+    }
+    return dayEvents.filter((ev) => ev.kind === 'TRANSACTION' && ev.type === 'INCOME');
+  }, [dayEvents, activeEventTab]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEvents.length / EVENTS_PER_PAGE));
+  const safePage = Math.min(eventsPage, totalPages);
+
+  const paginatedEvents = useMemo(() => {
+    const start = (safePage - 1) * EVENTS_PER_PAGE;
+    return filteredEvents.slice(start, start + EVENTS_PER_PAGE);
+  }, [filteredEvents, safePage]);
+
+  const rangeStart =
+    filteredEvents.length === 0 ? 0 : (safePage - 1) * EVENTS_PER_PAGE + 1;
+  const rangeEnd = Math.min(safePage * EVENTS_PER_PAGE, filteredEvents.length);
+
+  // Reseta aba e paginação ao trocar de dia ou mês
+  useEffect(() => {
+    setActiveEventTab('all');
+    setEventsPage(1);
+  }, [selectedDate, month]);
+
+  // Se a aba ativa deixar de existir após atualização/exclusão, retorna para 'all'
+  useEffect(() => {
+    if (
+      activeEventTab !== 'all' &&
+      !availableTabs.some((tab) => tab.value === activeEventTab)
+    ) {
+      setActiveEventTab('all');
+      setEventsPage(1);
+    }
+  }, [activeEventTab, availableTabs]);
+
+  // Ajusta página caso o total de páginas diminua
+  useEffect(() => {
+    if (eventsPage > totalPages) {
+      setEventsPage(totalPages);
+    }
+  }, [eventsPage, totalPages]);
+
+  // Volta o scroll interno ao topo ao trocar de página, aba ou dia
+  useEffect(() => {
+    eventsListRef.current?.scrollTo({ top: 0 });
+  }, [safePage, activeEventTab, selectedDate]);
+
+  const handleSelectEventTab = useCallback((tab: DayEventTab) => {
+    setActiveEventTab(tab);
+    setEventsPage(1);
+  }, []);
 
   const closeNewEventModal = useCallback(() => setNewEventModalOpen(false), []);
   const closeConfirmModal = useCallback(() => setConfirmTarget(null), []);
@@ -362,7 +478,7 @@ export function CalendarPage() {
       {/* Main Split: Calendar Grid + Selected Day Panel */}
       <div
         className={cn(
-          'grid grid-cols-1 gap-4 lg:gap-6 xl:grid-cols-12 items-start transition-opacity duration-200',
+          'grid grid-cols-1 gap-4 lg:gap-6 xl:grid-cols-12 items-stretch transition-opacity duration-200',
           isUpdating ? 'opacity-75' : 'opacity-100',
         )}
       >
@@ -504,249 +620,371 @@ export function CalendarPage() {
           </CardContent>
         </Card>
 
-        {/* Painel de Detalhes do Dia Selecionado */}
-        <Card className="xl:col-span-4 xl:sticky xl:top-6">
-          <CardHeader className="border-b border-[var(--border)] p-4 sm:p-5 pb-3.5 sm:pb-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <CardTitle className="tabular-nums">
-                    {formatIsoDate(selectedDate)}
-                  </CardTitle>
-                  {selectedDate === todayIso && <Badge variant="default">Hoje</Badge>}
+        {/* Painel de Detalhes do Dia Selecionado (altura pareada ao calendário em xl+) */}
+        <div className="xl:col-span-4 xl:relative">
+          <Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">
+            <CardHeader className="shrink-0 border-b border-[var(--border)] p-4 sm:p-5 pb-3.5 sm:pb-4 space-y-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="tabular-nums">
+                      {formatIsoDate(selectedDate)}
+                    </CardTitle>
+                    {selectedDate === todayIso && <Badge variant="default">Hoje</Badge>}
+                  </div>
+                  <CardDescription className="mt-0.5 tabular-nums">
+                    {selectedDay
+                      ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'} neste dia`
+                      : 'Nenhum evento agendado'}
+                  </CardDescription>
                 </div>
-                <CardDescription className="mt-0.5 tabular-nums">
-                  {selectedDay
-                    ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'} neste dia`
-                    : 'Nenhum evento agendado'}
-                </CardDescription>
               </div>
-            </div>
 
-            {selectedDay &&
-              (selectedDay.incomeTotalCents > 0 || selectedDay.expenseTotalCents > 0) && (
-                <div className="mt-3 flex items-center gap-3 text-xs tabular-nums">
-                  {selectedDay.incomeTotalCents > 0 && (
-                    <span className="flex items-center gap-1 font-medium text-[var(--income)]">
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                      {formatCurrencyCompact(selectedDay.incomeTotalCents)}
-                    </span>
-                  )}
-                  {selectedDay.expenseTotalCents > 0 && (
-                    <span className="flex items-center gap-1 font-medium text-[var(--expense)]">
-                      <ArrowDownRight className="h-3.5 w-3.5" />
-                      {formatCurrencyCompact(selectedDay.expenseTotalCents)}
-                    </span>
-                  )}
-                </div>
-              )}
-
-            <div className="pt-3">
-              <Button
-                size="sm"
-                className="w-full"
-                onClick={() => setNewEventModalOpen(true)}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Novo Evento neste Dia
-              </Button>
-            </div>
-          </CardHeader>
-
-          <CardContent className="p-4 space-y-3">
-            {!selectedDay || selectedDay.events.length === 0 ? (
-              <EmptyState
-                icon={<CalendarDays className="h-5 w-5" />}
-                title="Dia livre"
-                description="Nenhum lançamento ou evento de fatura nesta data. Use o botão acima para agendar um evento previsto ou indefinido."
-              />
-            ) : (
-              selectedDay.events.map((ev) => {
-                if (ev.kind === 'STATEMENT_DUE') {
-                  return (
-                    <div
-                      key={`due-${ev.id}`}
-                      className="rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-3.5 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
-                            <CreditCard className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[var(--expense)]">
-                              Vencimento de Fatura
-                            </p>
-                            <p className="truncate text-sm font-medium text-[var(--text)]">
-                              {ev.cardName}
-                            </p>
-                          </div>
-                        </div>
-                        <Badge variant={getStatementBadgeVariant(ev.status)}>
-                          {STATEMENT_STATUS_LABELS[ev.status]}
-                        </Badge>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs tabular-nums">
-                        <span className="text-[var(--text-muted)]">
-                          {ev.itemsCount}{' '}
-                          {ev.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
-                        </span>
-                        <span className="text-sm font-semibold text-[var(--text)]">
-                          {formatCurrency(ev.totalAmountCents)}
-                        </span>
-                      </div>
-
-                      <Link
-                        to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
-                        className="block"
-                      >
-                        <Button size="sm" variant="outline" className="w-full">
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          Abrir / Pagar Fatura
-                        </Button>
-                      </Link>
-                    </div>
-                  );
-                }
-
-                if (ev.kind === 'STATEMENT_CLOSING') {
-                  return (
-                    <div
-                      key={`closing-${ev.id}`}
-                      className="rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-3.5 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
-                            <Receipt className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[var(--info)]">
-                              Fechamento de Fatura
-                            </p>
-                            <p className="truncate text-sm font-medium text-[var(--text)]">
-                              {ev.cardName}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="text-xs font-semibold text-[var(--text)] tabular-nums shrink-0">
-                          {formatCurrency(ev.totalAmountCents)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
-                        <span>Vencimento: {formatIsoDate(ev.dueOn)}</span>
-                        <Link
-                          to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
-                          className="font-medium text-[var(--primary)] hover:underline"
-                        >
-                          Ver fatura
-                        </Link>
-                      </div>
-                    </div>
-                  );
-                }
-
-                // TRANSACTION event
-                return (
-                  <div
-                    key={`tx-${ev.id}`}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
-                          style={{ backgroundColor: ev.category.color || '#6366F1' }}
-                        >
-                          <DynamicCategoryIcon
-                            name={ev.category.icon}
-                            className="h-4 w-4"
-                          />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="truncate text-sm font-medium text-[var(--text)]">
-                              {ev.description}
-                            </p>
-                            {ev.isRecurrent && (
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                                <Repeat className="h-2.5 w-2.5" />
-                                Recorrente
-                              </Badge>
-                            )}
-                            {ev.installmentNumber && ev.totalInstallments && (
-                              <Badge
-                                variant="default"
-                                className="px-1.5 py-0 text-[10px] tabular-nums"
-                              >
-                                {ev.installmentNumber}/{ev.totalInstallments}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-[var(--text-muted)]">
-                            {ev.category.name} · {PAYMENT_METHOD_LABELS[ev.paymentMethod]}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge
-                        variant={
-                          ev.status === 'CONFIRMED'
-                            ? 'income'
-                            : ev.status === 'PENDING'
-                              ? 'pending'
-                              : 'muted'
-                        }
-                      >
-                        {TRANSACTION_STATUS_LABELS[ev.status]}
-                      </Badge>
-
-                      {ev.amountCents === null ? (
-                        <Badge variant="pending">A definir</Badge>
-                      ) : (
-                        <span
-                          className={cn(
-                            'text-sm font-semibold tabular-nums',
-                            ev.type === 'INCOME'
-                              ? 'text-[var(--income)]'
-                              : 'text-[var(--expense)]',
-                          )}
-                        >
-                          {ev.type === 'INCOME' ? '+' : '-'}{' '}
-                          {formatCurrency(ev.amountCents)}
-                        </span>
-                      )}
-                    </div>
-
-                    {ev.status === 'PENDING' && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="w-full"
-                        onClick={() =>
-                          setConfirmTarget({
-                            id: ev.id,
-                            description: ev.description,
-                            type: ev.type,
-                            amountCents: ev.amountCents,
-                            settlementOn: ev.date,
-                          })
-                        }
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
-                        Confirmar Lançamento
-                      </Button>
+              {selectedDay &&
+                (selectedDay.incomeTotalCents > 0 || selectedDay.expenseTotalCents > 0) && (
+                  <div className="mt-2.5 flex items-center gap-3 text-xs tabular-nums">
+                    {selectedDay.incomeTotalCents > 0 && (
+                      <span className="flex items-center gap-1 font-medium text-[var(--income)]">
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        {formatCurrencyCompact(selectedDay.incomeTotalCents)}
+                      </span>
+                    )}
+                    {selectedDay.expenseTotalCents > 0 && (
+                      <span className="flex items-center gap-1 font-medium text-[var(--expense)]">
+                        <ArrowDownRight className="h-3.5 w-3.5" />
+                        {formatCurrencyCompact(selectedDay.expenseTotalCents)}
+                      </span>
                     )}
                   </div>
-                );
-              })
+                )}
+
+              <div className="pt-3">
+                <Button
+                  size="sm"
+                  className="w-full"
+                  onClick={() => setNewEventModalOpen(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Novo Evento neste Dia
+                </Button>
+              </div>
+
+              {/* Abas compactas de filtro por tipo de evento */}
+              {showEventTabs && (
+                <div
+                  role="tablist"
+                  aria-label="Filtrar eventos do dia por tipo"
+                  className="mt-3 flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1"
+                >
+                  {availableTabs.map((tab) => {
+                    const active = activeEventTab === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSelectEventTab(tab.value)}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-all duration-150 cursor-pointer tabular-nums',
+                          active
+                            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-sm)]'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
+                        )}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-0 text-[10px] leading-4',
+                            active
+                              ? 'bg-[var(--primary-foreground)]/20 text-[var(--primary-foreground)]'
+                              : 'bg-[var(--surface-elevated)] text-[var(--text-muted)]',
+                          )}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </CardHeader>
+
+            <CardContent className="flex flex-1 min-h-0 flex-col p-0">
+              <div
+                ref={eventsListRef}
+                className="flex flex-1 min-h-0 max-h-[460px] flex-col overflow-y-auto overflow-x-hidden xl:max-h-none p-4"
+              >
+              {!selectedDay || filteredEvents.length === 0 ? (
+                <div className="flex flex-1 items-center justify-center py-4">
+                  <EmptyState
+                    icon={<CalendarDays className="h-5 w-5" />}
+                    title={dayEvents.length === 0 ? 'Dia livre' : 'Sem eventos nesta aba'}
+                    description={
+                      dayEvents.length === 0
+                        ? 'Nenhum lançamento ou evento de fatura nesta data. Use o botão acima para agendar um evento previsto ou indefinido.'
+                        : 'Nenhum evento deste tipo encontrado nesta data.'
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {paginatedEvents.map((ev) => {
+                    if (ev.kind === 'STATEMENT_DUE') {
+                      return (
+                        <div
+                          key={`due-${ev.id}`}
+                          className="min-w-0 rounded-xl border border-[var(--expense)]/30 bg-[var(--expense-soft)]/50 p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--expense)] text-white">
+                                <CreditCard className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-[var(--expense)]">
+                                  Vencimento de Fatura
+                                </p>
+                                <p className="truncate text-sm font-medium text-[var(--text)]">
+                                  {ev.cardName}
+                                </p>
+                              </div>
+                            </div>
+                            <Badge
+                              variant={getStatementBadgeVariant(ev.status)}
+                              className="shrink-0"
+                            >
+                              {STATEMENT_STATUS_LABELS[ev.status]}
+                            </Badge>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                            <span className="truncate text-[var(--text-muted)]">
+                              {ev.itemsCount}{' '}
+                              {ev.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
+                            </span>
+                            <span className="shrink-0 text-sm font-semibold text-[var(--text)]">
+                              {formatCurrency(ev.totalAmountCents)}
+                            </span>
+                          </div>
+
+                          <Link
+                            to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
+                            className="block"
+                          >
+                            <Button size="sm" variant="outline" className="w-full">
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Abrir / Pagar Fatura
+                            </Button>
+                          </Link>
+                        </div>
+                      );
+                    }
+
+                    if (ev.kind === 'STATEMENT_CLOSING') {
+                      return (
+                        <div
+                          key={`closing-${ev.id}`}
+                          className="min-w-0 rounded-xl border border-[var(--info)]/30 bg-[var(--info-soft)]/40 p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--info)] text-white">
+                                <Receipt className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-[var(--info)]">
+                                  Fechamento de Fatura
+                                </p>
+                                <p className="truncate text-sm font-medium text-[var(--text)]">
+                                  {ev.cardName}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="text-xs font-semibold text-[var(--text)] tabular-nums shrink-0">
+                              {formatCurrency(ev.totalAmountCents)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+                            <span className="truncate">
+                              Vencimento: {formatIsoDate(ev.dueOn)}
+                            </span>
+                            <Link
+                              to={`/cards?cardId=${ev.creditCardId}&statementId=${ev.statementId}`}
+                              className="shrink-0 font-medium text-[var(--primary)] hover:underline"
+                            >
+                              Ver fatura
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // TRANSACTION event
+                    return (
+                      <div
+                        key={`tx-${ev.id}`}
+                        className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
+                              style={{ backgroundColor: ev.category.color || '#6366F1' }}
+                            >
+                              <DynamicCategoryIcon
+                                name={ev.category.icon}
+                                className="h-4 w-4"
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="truncate text-sm font-medium text-[var(--text)] max-w-full">
+                                  {ev.description}
+                                </p>
+                                {ev.isRecurrent && (
+                                  <Badge
+                                    variant="outline"
+                                    className="px-1.5 py-0 text-[10px] shrink-0"
+                                  >
+                                    <Repeat className="h-2.5 w-2.5" />
+                                    Recorrente
+                                  </Badge>
+                                )}
+                                {ev.installmentNumber && ev.totalInstallments && (
+                                  <Badge
+                                    variant="default"
+                                    className="px-1.5 py-0 text-[10px] tabular-nums shrink-0"
+                                  >
+                                    {ev.installmentNumber}/{ev.totalInstallments}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="truncate text-[11px] text-[var(--text-muted)]">
+                                {ev.category.name} · {PAYMENT_METHOD_LABELS[ev.paymentMethod]}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge
+                            variant={
+                              ev.status === 'CONFIRMED'
+                                ? 'income'
+                                : ev.status === 'PENDING'
+                                  ? 'pending'
+                                  : 'muted'
+                            }
+                          >
+                            {TRANSACTION_STATUS_LABELS[ev.status]}
+                          </Badge>
+
+                          {ev.amountCents === null ? (
+                            <Badge variant="pending">A definir</Badge>
+                          ) : (
+                            <span
+                              className={cn(
+                                'shrink-0 text-sm font-semibold tabular-nums',
+                                ev.type === 'INCOME'
+                                  ? 'text-[var(--income)]'
+                                  : 'text-[var(--expense)]',
+                              )}
+                            >
+                              {ev.type === 'INCOME' ? '+' : '-'}{' '}
+                              {formatCurrency(ev.amountCents)}
+                            </span>
+                          )}
+                        </div>
+
+                        {ev.status === 'PENDING' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() =>
+                              setConfirmTarget({
+                                id: ev.id,
+                                description: ev.description,
+                                type: ev.type,
+                                amountCents: ev.amountCents,
+                                settlementOn: ev.date,
+                              })
+                            }
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--income)]" />
+                            Confirmar Lançamento
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              </div>
+            </CardContent>
+
+            {/* Rodapé fixo de paginação interna */}
+            {totalPages > 1 && (
+              <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {rangeStart}–{rangeEnd} de {filteredEvents.length}
+                </span>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setEventsPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    aria-label="Página anterior"
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+
+                  {totalPages <= 5 ? (
+                    Array.from({ length: totalPages }, (_, idx) => {
+                      const pageNum = idx + 1;
+                      const isCurrent = pageNum === safePage;
+                      return (
+                        <button
+                          key={pageNum}
+                          type="button"
+                          onClick={() => setEventsPage(pageNum)}
+                          aria-label={`Página ${pageNum}`}
+                          aria-current={isCurrent ? 'page' : undefined}
+                          className={cn(
+                            'flex h-7 min-w-[28px] items-center justify-center rounded-md px-1.5 text-[11px] font-medium tabular-nums transition-colors cursor-pointer',
+                            isCurrent
+                              ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                              : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
+                          )}
+                        >
+                          {pageNum}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <span className="px-2 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                      Pág. {safePage} / {totalPages}
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setEventsPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    aria-label="Próxima página"
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             )}
-          </CardContent>
-        </Card>
+          </Card>
+        </div>
       </div>
 
       {/* Modal de Novo Evento no Dia Selecionado (abre pré-preenchido com data + PENDING) */}
