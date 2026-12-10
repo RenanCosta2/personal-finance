@@ -517,3 +517,29 @@ O bundle inicial principal (`index`) reduziu de **`499.20 kB` (`129.23 kB` gzip)
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos) |
 | Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes**) |
+
+---
+
+## 14. Calendário Financeiro — Altura Pareada, Abas por Tipo de Evento & Paginação Interna
+
+Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calendar-page.tsx`, preservando 100% das ações (confirmar lançamento, abrir/pagar fatura, criar novo evento na data selecionada), responsividade e Design Tokens Claro/Escuro.
+
+### 14.1 Altura Pareada ao Card Mensal (`xl+`) & Limite Vertical em Mobile/Tablet
+- Grid principal alterado de `items-start` para `items-stretch`, mantendo o `<Card>` do calendário mensal em `xl:col-span-8 overflow-hidden` como definidor natural da altura da linha (sejam 4, 5 ou 6 semanas).
+- **Painel de Detalhes do Dia Selecionado** envolvido em `<div className="xl:col-span-4 xl:relative">` com `<Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">`, igualando pixel a pixel a altura do calendário no Desktop `xl+` sem crescimento vertical infinito da página.
+- Em telas `< xl` (mobile/tablet), a área rolável interna de eventos limita o crescimento vertical em `max-h-[460px] overflow-y-auto xl:max-h-none`.
+
+### 14.2 Abas por Tipo de Evento, Paginação Interna & Refino Visual
+- **Cabeçalho fixo (`shrink-0`):** mantém data formatada, badge `Hoje`, total de eventos, resumo receitas/despesas do dia, botão `+ Novo Evento neste Dia` e barra compacta de abas (`role="tablist"`, rolável horizontalmente com `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento:
+  - `Todos` (`all`), `Faturas` (`statements`: `STATEMENT_DUE` + `STATEMENT_CLOSING`), `Despesas` (`expenses`) e `Receitas` (`incomes`), cada uma com contador em `tabular-nums`.
+- **Área central rolável (`flex-1 min-h-0 overflow-y-auto overflow-x-hidden`):** exibe páginas fixas de **`4` eventos por página** (`EVENTS_PER_PAGE = 4`), centraliza o `EmptyState` quando vazio e aplica `min-w-0`/`truncate` nos cards (`STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION`) para evitar overflow horizontal.
+- **Rodapé fixo de paginação (`totalPages > 1`):** exibe intervalo (`X–Y de Z`), botões `<` / `>` acessíveis e pílulas numeradas clicáveis (ou indicador compacto `Pág. X / Y` acima de 5 páginas).
+- **Sincronização de estado:** troca de `selectedDate` ou `month` reseta `activeEventTab = 'all'` e `eventsPage = 1`; troca de aba reseta `eventsPage = 1`; reduções na lista ajustam automaticamente aba e página para valores válidos e retornam o scroll interno ao topo.
+
+### 14.3 Validações do Ajuste de Calendário
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `22.70 kB`, `index`: `292.26 kB`, CSS: `59.65 kB`) |
+| Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes**) |
