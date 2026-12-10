@@ -55,11 +55,12 @@ import type {
 
 const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
 const DEFAULT_MOBILE_ITEMS_PER_PAGE = 4;
-const MIN_ITEMS_PER_PAGE = 3;
+const MIN_ITEMS_PER_PAGE = 2;
 const ESTIMATED_CARD_HEIGHT = 94;
 const CARD_GAP = 10;
 const LIST_PADDING_Y = 28;
-const PAGINATION_FOOTER_HEIGHT = 45;
+const BASE_FOOTER_HEIGHT = 62;
+const PAGINATION_ROW_HEIGHT = 38;
 const XL_BREAKPOINT_PX = 1280;
 
 type DayEventTab = 'all' | 'statements' | 'expenses' | 'incomes';
@@ -147,12 +148,12 @@ export function CalendarPage() {
   const [eventsPage, setEventsPage] = useState<number>(1);
   const [panelMetrics, setPanelMetrics] = useState<{
     isDesktopXl: boolean;
-    fitNoFooter: number;
-    fitWithFooter: number;
+    fitNoPagination: number;
+    fitWithPagination: number;
   }>({
     isDesktopXl: false,
-    fitNoFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
-    fitWithFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+    fitNoPagination: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+    fitWithPagination: DEFAULT_MOBILE_ITEMS_PER_PAGE,
   });
 
   const panelWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -257,8 +258,10 @@ export function CalendarPage() {
     return dayEvents.filter((ev) => ev.kind === 'TRANSACTION' && ev.type === 'INCOME');
   }, [dayEvents, activeEventTab]);
 
-  // Mede a altura real disponível do painel pareado ao calendário (xl+) via ResizeObserver
-  // Observa wrapper externo + cabeçalho (nunca afetados pelo rodapé de paginação -> zero oscilação)
+  const hasDayEvents = dayEvents.length > 0;
+
+  // Mede a altura real disponível do painel pareado ao calendário (xl+) via ResizeObserver.
+  // Observa wrapper externo + cabeçalho (nunca afetados pela linha de paginação -> zero oscilação).
   useEffect(() => {
     const wrapperEl = panelWrapperRef.current;
     const headerEl = panelHeaderRef.current;
@@ -269,13 +272,13 @@ export function CalendarPage() {
       if (!isDesktopXl) {
         setPanelMetrics((prev) =>
           !prev.isDesktopXl &&
-          prev.fitNoFooter === DEFAULT_MOBILE_ITEMS_PER_PAGE &&
-          prev.fitWithFooter === DEFAULT_MOBILE_ITEMS_PER_PAGE
+          prev.fitNoPagination === DEFAULT_MOBILE_ITEMS_PER_PAGE &&
+          prev.fitWithPagination === DEFAULT_MOBILE_ITEMS_PER_PAGE
             ? prev
             : {
                 isDesktopXl: false,
-                fitNoFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
-                fitWithFooter: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+                fitNoPagination: DEFAULT_MOBILE_ITEMS_PER_PAGE,
+                fitWithPagination: DEFAULT_MOBILE_ITEMS_PER_PAGE,
               },
         );
         return;
@@ -285,25 +288,33 @@ export function CalendarPage() {
       const headerHeight = headerEl?.offsetHeight ?? 0;
       if (panelHeight <= 0) return;
 
-      // 2px para bordas superior e inferior do Card
-      const usableNoFooter = Math.max(0, panelHeight - headerHeight - LIST_PADDING_Y - 2);
-      const usableWithFooter = Math.max(0, usableNoFooter - PAGINATION_FOOTER_HEIGHT);
-
-      const fitNoFooter = Math.max(
-        MIN_ITEMS_PER_PAGE,
-        Math.floor((usableNoFooter + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP)),
+      // 2px para bordas superior e inferior do Card; rodapé base (botão Novo Evento) está sempre visível
+      const usableNoPagination = Math.max(
+        0,
+        panelHeight - headerHeight - BASE_FOOTER_HEIGHT - LIST_PADDING_Y - 2,
       );
-      const fitWithFooter = Math.max(
+      const usableWithPagination = Math.max(
+        0,
+        usableNoPagination - PAGINATION_ROW_HEIGHT,
+      );
+
+      const fitNoPagination = Math.max(
         MIN_ITEMS_PER_PAGE,
-        Math.floor((usableWithFooter + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP)),
+        Math.floor((usableNoPagination + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP)),
+      );
+      const fitWithPagination = Math.max(
+        MIN_ITEMS_PER_PAGE,
+        Math.floor(
+          (usableWithPagination + CARD_GAP) / (ESTIMATED_CARD_HEIGHT + CARD_GAP),
+        ),
       );
 
       setPanelMetrics((prev) =>
         prev.isDesktopXl === isDesktopXl &&
-        prev.fitNoFooter === fitNoFooter &&
-        prev.fitWithFooter === fitWithFooter
+        prev.fitNoPagination === fitNoPagination &&
+        prev.fitWithPagination === fitWithPagination
           ? prev
-          : { isDesktopXl, fitNoFooter, fitWithFooter },
+          : { isDesktopXl, fitNoPagination, fitWithPagination },
       );
     };
 
@@ -319,12 +330,12 @@ export function CalendarPage() {
       observer?.disconnect();
       window.removeEventListener('resize', recompute);
     };
-  }, [showEventTabs, month]);
+  }, [showEventTabs, hasDayEvents, month]);
 
   const itemsPerPage = panelMetrics.isDesktopXl
-    ? filteredEvents.length <= panelMetrics.fitNoFooter
-      ? panelMetrics.fitNoFooter
-      : panelMetrics.fitWithFooter
+    ? filteredEvents.length <= panelMetrics.fitNoPagination
+      ? panelMetrics.fitNoPagination
+      : panelMetrics.fitWithPagination
     : DEFAULT_MOBILE_ITEMS_PER_PAGE;
 
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / itemsPerPage));
@@ -334,11 +345,6 @@ export function CalendarPage() {
     const start = (safePage - 1) * itemsPerPage;
     return filteredEvents.slice(start, start + itemsPerPage);
   }, [filteredEvents, safePage, itemsPerPage]);
-
-  const isFullPaginatedPage =
-    panelMetrics.isDesktopXl &&
-    totalPages > 1 &&
-    paginatedEvents.length === itemsPerPage;
 
   const rangeStart =
     filteredEvents.length === 0 ? 0 : (safePage - 1) * itemsPerPage + 1;
@@ -717,52 +723,66 @@ export function CalendarPage() {
         <div ref={panelWrapperRef} className="xl:col-span-4 xl:relative">
           <Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">
             <div ref={panelHeaderRef} className="shrink-0">
-              <CardHeader className="border-b border-[var(--border)] p-3.5 sm:p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <CardTitle className="text-sm sm:text-base tabular-nums">
-                        {formatIsoDate(selectedDate)}
-                      </CardTitle>
-                      {selectedDate === todayIso && (
-                        <Badge variant="default" className="px-1.5 py-0 text-[10px]">
-                          Hoje
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                      <span>
-                        {selectedDay
-                          ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'}`
-                          : 'Nenhum evento'}
-                      </span>
-                      {selectedDay && selectedDay.incomeTotalCents > 0 && (
-                        <span className="inline-flex items-center gap-0.5 font-medium text-[var(--income)]">
-                          <ArrowUpRight className="h-3 w-3" />
-                          {formatCurrencyCompact(selectedDay.incomeTotalCents)}
-                        </span>
-                      )}
-                      {selectedDay && selectedDay.expenseTotalCents > 0 && (
-                        <span className="inline-flex items-center gap-0.5 font-medium text-[var(--expense)]">
-                          <ArrowDownRight className="h-3 w-3" />
-                          {formatCurrencyCompact(selectedDay.expenseTotalCents)}
-                        </span>
-                      )}
-                    </div>
+              <CardHeader className="border-b border-[var(--border)] p-4 space-y-3">
+                {/* 1. Título da data + total de eventos */}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-sm sm:text-base tabular-nums">
+                      {formatIsoDate(selectedDate)}
+                    </CardTitle>
+                    {selectedDate === todayIso && (
+                      <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+                        Hoje
+                      </Badge>
+                    )}
                   </div>
-
-                  <Button
-                    size="sm"
-                    className="h-7 shrink-0 px-2.5 text-xs"
-                    onClick={() => setNewEventModalOpen(true)}
-                    title="Novo evento neste dia"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Novo
-                  </Button>
+                  <CardDescription className="mt-0.5 tabular-nums">
+                    {selectedDay && selectedDay.events.length > 0
+                      ? `${selectedDay.events.length} ${selectedDay.events.length === 1 ? 'evento' : 'eventos'} neste dia`
+                      : 'Nenhum evento agendado'}
+                  </CardDescription>
                 </div>
 
-                {/* Abas compactas de filtro por tipo de evento */}
+                {/* 2. Mini-faixa estruturada de Resumo do Dia */}
+                {selectedDay && selectedDay.events.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)]/70 px-3 py-2">
+                      <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                        <ArrowUpRight className="h-3 w-3 text-[var(--income)]" />
+                        <span>Entradas</span>
+                      </div>
+                      <p
+                        className={cn(
+                          'mt-0.5 truncate text-xs font-semibold tabular-nums',
+                          selectedDay.incomeTotalCents > 0
+                            ? 'text-[var(--income)]'
+                            : 'text-[var(--text-muted)]',
+                        )}
+                      >
+                        {formatCurrency(selectedDay.incomeTotalCents)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)]/70 px-3 py-2">
+                      <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                        <ArrowDownRight className="h-3 w-3 text-[var(--expense)]" />
+                        <span>Saídas</span>
+                      </div>
+                      <p
+                        className={cn(
+                          'mt-0.5 truncate text-xs font-semibold tabular-nums',
+                          selectedDay.expenseTotalCents > 0
+                            ? 'text-[var(--expense)]'
+                            : 'text-[var(--text-muted)]',
+                        )}
+                      >
+                        {formatCurrency(selectedDay.expenseTotalCents)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Barra de abas por tipo de evento */}
                 {showEventTabs && (
                   <div
                     role="tablist"
@@ -816,18 +836,13 @@ export function CalendarPage() {
                       title={dayEvents.length === 0 ? 'Dia livre' : 'Sem eventos nesta aba'}
                       description={
                         dayEvents.length === 0
-                          ? 'Nenhum lançamento ou evento de fatura nesta data. Use o botão acima para agendar um evento previsto ou indefinido.'
+                          ? 'Nenhum lançamento ou evento de fatura nesta data. Use o botão abaixo para agendar um evento previsto ou indefinido.'
                           : 'Nenhum evento deste tipo encontrado nesta data.'
                       }
                     />
                   </div>
                 ) : (
-                  <div
-                    className={cn(
-                      'flex flex-col gap-2.5',
-                      isFullPaginatedPage && 'xl:h-full xl:justify-between',
-                    )}
-                  >
+                  <div className="space-y-2.5">
                     {paginatedEvents.map((ev) => {
                       if (ev.kind === 'STATEMENT_DUE') {
                         return (
@@ -1027,64 +1042,75 @@ export function CalendarPage() {
               </div>
             </CardContent>
 
-            {/* Rodapé fixo de paginação interna */}
-            {totalPages > 1 && (
-              <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-3.5 py-2">
-                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                  {rangeStart}–{rangeEnd} de {filteredEvents.length}
-                </span>
+            {/* Rodapé fixo ancorado na base: paginação (quando > 1 pág.) + botão Novo Evento */}
+            <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {rangeStart}–{rangeEnd} de {filteredEvents.length}
+                  </span>
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setEventsPage((p) => Math.max(1, p - 1))}
-                    disabled={safePage <= 1}
-                    aria-label="Página anterior"
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEventsPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                      aria-label="Página anterior"
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
 
-                  {totalPages <= 5 ? (
-                    Array.from({ length: totalPages }, (_, idx) => {
-                      const pageNum = idx + 1;
-                      const isCurrent = pageNum === safePage;
-                      return (
-                        <button
-                          key={pageNum}
-                          type="button"
-                          onClick={() => setEventsPage(pageNum)}
-                          aria-label={`Página ${pageNum}`}
-                          aria-current={isCurrent ? 'page' : undefined}
-                          className={cn(
-                            'flex h-7 min-w-[28px] items-center justify-center rounded-md px-1.5 text-[11px] font-medium tabular-nums transition-colors cursor-pointer',
-                            isCurrent
-                              ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                              : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
-                          )}
-                        >
-                          {pageNum}
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <span className="px-2 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
-                      Pág. {safePage} / {totalPages}
-                    </span>
-                  )}
+                    {totalPages <= 5 ? (
+                      Array.from({ length: totalPages }, (_, idx) => {
+                        const pageNum = idx + 1;
+                        const isCurrent = pageNum === safePage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setEventsPage(pageNum)}
+                            aria-label={`Página ${pageNum}`}
+                            aria-current={isCurrent ? 'page' : undefined}
+                            className={cn(
+                              'flex h-7 min-w-[28px] items-center justify-center rounded-md px-1.5 text-[11px] font-medium tabular-nums transition-colors cursor-pointer',
+                              isCurrent
+                                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                                : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]',
+                            )}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <span className="px-2 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                        Pág. {safePage} / {totalPages}
+                      </span>
+                    )}
 
-                  <button
-                    type="button"
-                    onClick={() => setEventsPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={safePage >= totalPages}
-                    aria-label="Próxima página"
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setEventsPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                      aria-label="Próxima página"
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+
+              <Button
+                size="sm"
+                className="w-full"
+                onClick={() => setNewEventModalOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Novo Evento neste Dia
+              </Button>
+            </div>
           </Card>
         </div>
       </div>

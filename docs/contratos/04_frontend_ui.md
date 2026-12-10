@@ -529,17 +529,19 @@ Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calenda
 - **Painel de Detalhes do Dia Selecionado** envolvido em `<div className="xl:col-span-4 xl:relative">` com `<Card className="flex flex-col overflow-hidden xl:absolute xl:inset-0">`, igualando pixel a pixel a altura do calendário no Desktop `xl+` sem crescimento vertical infinito da página.
 - Em telas `< xl` (mobile/tablet), a área rolável interna de eventos limita o crescimento vertical em `max-h-[460px] overflow-y-auto xl:max-h-none`.
 
-### 14.2 Abas por Tipo de Evento, Paginação Dinâmica (`ResizeObserver`) & Preenchimento Vertical Equilibrado
-- **Cabeçalho compacto fixo (`shrink-0`):** data formatada + badge `Hoje` alinhados com o botão inline `+ Novo`, contador + resumo receitas/despesas numa única linha e barra compacta de abas (`role="tablist"`, rolável horizontalmente com `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento (`Todos`, `Faturas`, `Despesas` e `Receitas` com contador em `tabular-nums`).
-- **Cards confortáveis em 2 linhas (`min-h-[90px]` / ~`94px`):** `STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION` padronizados com ícones `32×32`, tipografia legível (`13px`/`11px`), padding `p-3` e ação inline (`Confirmar` / `Abrir / Pagar` / `Ver fatura`).
-- **Paginação dinâmica via `ResizeObserver` (Desktop `xl+`):** observa a altura real do wrapper pareado ao calendário (`panelWrapperRef`) e do cabeçalho (`panelHeaderRef`) — evitando qualquer oscilação ao montar/desmontar o rodapé — e calcula automaticamente `itemsPerPage = Math.max(3, Math.floor((availableHeight + gap) / (estimatedCardHeight + gap)))` (`4` em mobile/tablet `< xl`). Assim, meses de 4, 5 ou 6 semanas ajustam automaticamente a quantidade de cards por página (tipicamente `3`, `4` ou `5`) **sem scrollbar visível** e **sem espaço vazio sobrando**.
-- **Distribuição vertical equilibrada:** quando a página atual está cheia (`paginatedEvents.length === itemsPerPage && totalPages > 1`) no Desktop `xl+`, aplica `xl:h-full xl:justify-between` para alinhar visualmente o primeiro e o último card de ponta a ponta com o calendário, mantendo empilhamento natural (`gap-2.5`) quando há poucos eventos no dia.
-- **Rodapé fixo de paginação (`totalPages > 1`):** exibe intervalo (`X–Y de Z`), botões `<` / `>` acessíveis e pílulas numeradas clicáveis (ou indicador compacto `Pág. X / Y` acima de 5 páginas), reajustando `safePage` automaticamente ao trocar de mês (4 ↔ 5 ↔ 6 semanas), aba ou redimensionar a janela.
+### 14.2 Cabeçalho Estruturado, Espaçamento Natural (`space-y-2.5`), Rodapé Ancorado & `ResizeObserver`
+- **Cabeçalho fixo (`panelHeaderRef`, `shrink-0 p-4 space-y-3`):**
+  1. Data selecionada (`formatIsoDate`) + badge `Hoje` + subtítulo com total de eventos do dia.
+  2. **Mini-faixa estruturada de Resumo do Dia** (`grid-cols-2 gap-2`, exibida quando o dia possui eventos): 2 blocos (`Entradas` em `var(--income)` / `var(--text-muted)` e `Saídas` em `var(--expense)` / `var(--text-muted)`).
+  3. **Barra compacta de abas por tipo de evento** (`role="tablist"`, `.no-scrollbar`) exibida quando há 2+ tipos distintos ou > 1 evento (`Todos`, `Faturas`, `Despesas` e `Receitas` com contador em `tabular-nums`).
+- **Lista central com espaçamento fixo (`space-y-2.5`):** cards de evento (`STATEMENT_DUE`, `STATEMENT_CLOSING` e `TRANSACTION`, `min-h-[90px]`) preservados intactos e empilhados naturalmente a partir do topo sem `justify-between` esticado; `EmptyState` centralizado quando vazio.
+- **Rodapé sempre ancorado na base (`shrink-0 border-t p-3.5 space-y-2.5`):** exibe a linha de paginação (`X–Y de Z`, botões `<`/`>` e pílulas numeradas / `Pág. X / Y`) quando `totalPages > 1` e o botão largura total **`+ Novo Evento neste Dia`** logo abaixo, fechando o card alinhado com a base do calendário.
+- **Paginação dinâmica recalibrada via `ResizeObserver` (`xl+`):** observa `panelWrapperRef` e `panelHeaderRef`, descontando `BASE_FOOTER_HEIGHT` (`62px`, botão sempre visível) e `PAGINATION_ROW_HEIGHT` (`38px`, quando `totalPages > 1`), calculando `itemsPerPage` dinamicamente (`MIN_ITEMS_PER_PAGE = 2`, padrão `4` em `< xl`) sem oscilação e sem scrollbar visível em meses de 4, 5 ou 6 semanas.
 
 ### 14.3 Validações do Ajuste de Calendário
 
 | Validação | Comando | Resultado |
 |---|---|---|
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
-| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `24.08 kB`, `index`: `292.26 kB`, CSS: `59.75 kB`) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `24.67 kB`, `index`: `292.26 kB`, CSS: `59.63 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes** — etapa anterior sem alterações em `apps/api/`) |
