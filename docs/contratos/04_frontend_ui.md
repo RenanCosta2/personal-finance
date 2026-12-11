@@ -545,3 +545,38 @@ Ajuste de UX e layout implementado exclusivamente em `apps/web/src/pages/calenda
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
 | Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros e 0 avisos; `calendar-page`: `23.00 kB`, `index`: `292.26 kB`, CSS: `59.68 kB`) |
 | Testes Backend | `npm test` | **Aprovado** (`14/14` arquivos, **`67/67` testes verdes** — etapa anterior sem alterações em `apps/api/`) |
+
+---
+
+## 15. Onda 7 — Micro-interações & Transições Mobile App-Like
+
+Polimento de movimento 60fps implementado exclusivamente com CSS GPU-composited (`transform` e `opacity`, sem dependências externas), respeitando integralmente o scroll lock global (`openDialogCount`), acessibilidade (`prefers-reduced-motion`) e Design Tokens (Claro/Escuro).
+
+### 15.1 Fundação GPU & Toque Limpo (`apps/web/src/index.css`)
+- **`-webkit-tap-highlight-color: transparent`:** aplicado em `html`, `body`, `button` e `a` para eliminar o flash abrupto nativo de toque em iOS/Android.
+- **Keyframes e classes GPU (`will-change: transform, opacity`):**
+  - **Bottom Sheet (`< 640px`):** `sheet-enter` (`320ms cubic-bezier(0.22, 1, 0.36, 1)`) e `sheet-exit` (`220ms cubic-bezier(0.32, 0, 0.67, 0)`).
+  - **Modal Desktop (`sm+`):** `dialog-enter` (`220ms cubic-bezier(0.22, 1, 0.36, 1)`) e `dialog-exit` (`160ms ease-in`).
+  - **Backdrop:** `dialog-backdrop-enter` (`220ms ease-out`) e `dialog-backdrop-exit` (`200ms ease-in`).
+  - **Conteúdo & Cascata:** `.page-enter` (`240ms cubic-bezier(0.22, 1, 0.36, 1)`), `.tab-content-enter` (`200ms cubic-bezier(0.22, 1, 0.36, 1)`) e `.stagger-item` (`240ms`, atraso `calc(var(--stagger-index, 0) * 25ms)`).
+- **`@media (prefers-reduced-motion: reduce)`:** desabilita todas as animações de entrada/saída, `.tabs-sliding-pill` e zera `will-change`.
+
+### 15.2 Bottom Sheet & Dialog com Saída Animada e *Swipe-to-Dismiss* (`apps/web/src/components/ui/dialog.tsx`)
+- **Ciclo `isRendered` + `phase: 'entering' | 'open' | 'exiting'`:** mantém o componente montado durante `220ms` ao fechar (ou desmontagem imediata quando `prefers-reduced-motion: reduce`), executando `.dialog-panel-exit` e `.dialog-backdrop-exit` suavemente.
+- **Integridade do Scroll Lock:** `lockBodyScroll()` e `unlockBodyScroll()` permanecem estritamente pareados no `useEffect([open])`, garantindo zero vazamento de `overflow: hidden`.
+- **Gesto *Swipe-to-Dismiss* no Mobile (`< 640px`):** aplicado apenas na área do puxador + cabeçalho (`touch-none sm:touch-auto`), deixando o scroll interno de formulários e listas 100% livre. Move o painel em tempo real acompanhando `dragY`, atenua proporcionalmente a opacidade do backdrop e fecha suavemente se `dragY >= 90px` ou velocidade `> 0.45 px/ms` (com `dragY >= 35px`), ou retorna suavemente para `translateY(0)` caso contrário.
+
+### 15.3 Navegação Mobile Tátil & Pílula Deslizante em `Tabs`
+- **`apps/web/src/components/layout/app-layout.tsx`:**
+  - **Botão Central `+`:** curva spring (`duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]`), `active:scale-90`, elevação/glow e rotação `rotate-45` do ícone `<Plus>` enquanto `quickModalOpen === true`, além de prefetch proativo de categorias, contas e cartões (`handlePrefetchQuickModal`).
+  - **Bottom Navigation Bar (`Início`, `Extrato`, `Calendário`, `Mais`):** feedback `active:scale-[0.92]`, pílula indicadora superior animada e escala sutil `scale-105` no ícone ativo.
+  - **Bottom Sheet "Mais":** cards de atalho com `.stagger-item` em cascata discreta de `25ms`.
+- **`apps/web/src/components/ui/tabs.tsx`:** adicionada pílula deslizante absoluta (`.tabs-sliding-pill`) medida via `useLayoutEffect` + `ResizeObserver` (`transform: translateX(...)` + `width`), mantendo centralização simétrica (`justify-center text-center min-w-0`) e fallback sem animação no primeiro frame.
+- **`apps/web/src/components/transactions/transaction-modal.tsx` & `apps/web/src/pages/dashboard-page.tsx`:** aplicada classe `.tab-content-enter` nas alternâncias de abas (`Lançamento Simples ↔ Compra Parcelada`, escopo de parcelamento e abas mobile do Dashboard `lg:animate-none` sem remontar gráficos no desktop).
+
+### 15.4 Validações da Onda 7
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Frontend | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `298.01 kB`, `vendor-charts`: `482.25 kB`, CSS: `64.25 kB`) |
