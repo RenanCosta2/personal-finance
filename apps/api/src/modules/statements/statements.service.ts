@@ -5,8 +5,8 @@ import {
   type AuditContext,
   type PrismaClientOrTx,
 } from '../../lib/audit.js';
-import { formatUtcDateToIso } from '../../lib/date.js';
-import { notFound } from '../../lib/errors.js';
+import { formatUtcDateToIso, getTodayUtcIso } from '../../lib/date.js';
+import { conflict, notFound } from '../../lib/errors.js';
 import {
   toTransactionDto,
   transactionSummaryInclude,
@@ -14,7 +14,10 @@ import {
 } from '../../lib/mappers.js';
 import { toSafeNumberCents } from '../../lib/money.js';
 import { assertCreditCardOwnership } from '../../lib/ownership.js';
-import type { StatementPeriod } from '../../domain/statements.js';
+import {
+  resolveEffectiveStatementStatus,
+  type StatementPeriod,
+} from '../../domain/statements.js';
 
 export interface StatementDto {
   id: string;
@@ -44,15 +47,21 @@ function toStatementDto(
   statement: CreditCardStatement,
   totalAmountCents: bigint,
   itemsCount: number,
+  todayIso?: string,
 ): StatementDto {
+  const closingOnIso = formatUtcDateToIso(statement.closingOn);
   return {
     id: statement.id,
     creditCardId: statement.creditCardId,
     referenceYear: statement.referenceYear,
     referenceMonth: statement.referenceMonth,
-    closingOn: formatUtcDateToIso(statement.closingOn),
+    closingOn: closingOnIso,
     dueOn: formatUtcDateToIso(statement.dueOn),
-    status: statement.status,
+    status: resolveEffectiveStatementStatus(
+      statement.status,
+      closingOnIso,
+      todayIso,
+    ),
     paidAt: statement.paidAt ? statement.paidAt.toISOString() : null,
     totalAmountCents: toSafeNumberCents(totalAmountCents),
     itemsCount,
@@ -67,6 +76,10 @@ export async function upsertStatementForCard(
   creditCardId: string,
   period: StatementPeriod,
 ): Promise<CreditCardStatement> {
+  const todayIso = getTodayUtcIso();
+  const initialStatus: StatementStatus =
+    period.closingOnIso <= todayIso ? 'CLOSED' : 'OPEN';
+
   return db.creditCardStatement.upsert({
     where: {
       creditCardId_referenceYear_referenceMonth: {
@@ -82,7 +95,7 @@ export async function upsertStatementForCard(
       referenceMonth: period.referenceMonth,
       closingOn: period.closingOn,
       dueOn: period.dueOn,
-      status: 'OPEN',
+      status: initialStatus,
     },
     update: {},
   });
@@ -119,6 +132,8 @@ export async function ensureStatementsForCardBatch(
     return result;
   }
 
+  const todayIso = getTodayUtcIso();
+
   await db.creditCardStatement.createMany({
     data: uniquePeriods.map((period) => ({
       userId,
@@ -127,7 +142,10 @@ export async function ensureStatementsForCardBatch(
       referenceMonth: period.referenceMonth,
       closingOn: period.closingOn,
       dueOn: period.dueOn,
-      status: 'OPEN' as const,
+      status:
+        period.closingOnIso <= todayIso
+          ? ('CLOSED' as const)
+          : ('OPEN' as const),
     })),
     skipDuplicates: true,
   });
@@ -167,35 +185,36 @@ async function aggregateStatementTotals(
     return result;
   }
 
-  const transactions = await db.transaction.findMany({
+  const grouped = await db.transaction.groupBy({
+    by: ['statementId'],
     where: {
       userId,
       statementId: { in: statementIds },
       deletedAt: null,
       status: { not: 'CANCELLED' },
     },
-    select: {
-      statementId: true,
+    _sum: {
       amountCents: true,
+    },
+    _count: {
+      _all: true,
     },
   });
 
-  for (const tx of transactions) {
-    if (!tx.statementId) {
+  for (const row of grouped) {
+    if (!row.statementId) {
       continue;
     }
 
-    const current = result.get(tx.statementId) ?? {
-      totalAmountCents: 0n,
-      itemsCount: 0,
-    };
+    const itemsCount =
+      typeof row._count === 'object' && row._count !== null
+        ? (row._count._all ?? 0)
+        : 0;
 
-    current.itemsCount += 1;
-    if (tx.amountCents !== null) {
-      current.totalAmountCents += tx.amountCents;
-    }
-
-    result.set(tx.statementId, current);
+    result.set(row.statementId, {
+      totalAmountCents: row._sum?.amountCents ?? 0n,
+      itemsCount,
+    });
   }
 
   return result;
@@ -353,4 +372,70 @@ export async function payStatement(
   };
 
   return toStatementDto(updated, agg.totalAmountCents, agg.itemsCount);
+}
+
+export async function closeStatement(
+  userId: string,
+  statementId: string,
+  context: AuditContext,
+): Promise<StatementDto> {
+  const existing = await prisma.creditCardStatement.findFirst({
+    where: {
+      id: statementId,
+      userId,
+    },
+  });
+
+  if (!existing) {
+    throw notFound('Fatura não encontrada.');
+  }
+
+  if (existing.status === 'PAID') {
+    throw conflict('Não é possível fechar uma fatura que já está paga.');
+  }
+
+  let targetStatement = existing;
+
+  if (existing.status !== 'CLOSED') {
+    targetStatement = await prisma.$transaction(
+      async (tx) => {
+        const statement = await tx.creditCardStatement.update({
+          where: { id: existing.id },
+          data: {
+            status: 'CLOSED',
+          },
+        });
+
+        await createAuditLog(tx, {
+          userId,
+          entityType: 'CREDIT_CARD_STATEMENT',
+          entityId: statement.id,
+          action: 'CLOSE',
+          oldValues: {
+            status: existing.status,
+          },
+          newValues: {
+            status: statement.status,
+          },
+          context,
+        });
+
+        return statement;
+      },
+      {
+        maxWait: 10_000,
+        timeout: 15_000,
+      },
+    );
+  }
+
+  const totalsMap = await aggregateStatementTotals(prisma, userId, [
+    targetStatement.id,
+  ]);
+  const agg = totalsMap.get(targetStatement.id) ?? {
+    totalAmountCents: 0n,
+    itemsCount: 0,
+  };
+
+  return toStatementDto(targetStatement, agg.totalAmountCents, agg.itemsCount);
 }

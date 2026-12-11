@@ -9,6 +9,7 @@ import {
   formatUtcDateToIso,
   getCurrentUtcMonth,
   getMonthRangeUtc,
+  getTodayUtcIso,
 } from '../../lib/date.js';
 import {
   transactionSummaryInclude,
@@ -20,6 +21,7 @@ import {
   toNullableSafeNumberCents,
   toSafeNumberCents,
 } from '../../lib/money.js';
+import { resolveEffectiveStatementStatus } from '../../domain/statements.js';
 import { materializeUserRecurrences } from '../recurrences/recurrences.service.js';
 
 export interface CalendarTransactionEventDto {
@@ -269,6 +271,8 @@ export async function getMonthlyCalendar(
     totalEvents += 1;
   }
 
+  const todayIso = getTodayUtcIso();
+
   for (const st of statements) {
     const agg = statementTotals.get(st.id) ?? {
       totalAmountCents: 0n,
@@ -277,6 +281,11 @@ export async function getMonthlyCalendar(
     const totalAmountCents = toSafeNumberCents(agg.totalAmountCents);
     const dueOnIso = formatUtcDateToIso(st.dueOn);
     const closingOnIso = formatUtcDateToIso(st.closingOn);
+    const effectiveStatus = resolveEffectiveStatementStatus(
+      st.status,
+      closingOnIso,
+      todayIso,
+    );
 
     if (dueOnIso >= range.fromIso && dueOnIso <= range.toIso) {
       const day = getOrCreateDay(dueOnIso);
@@ -288,7 +297,7 @@ export async function getMonthlyCalendar(
         cardName: st.creditCard.name,
         date: dueOnIso,
         closingOn: closingOnIso,
-        status: st.status,
+        status: effectiveStatus,
         totalAmountCents,
         itemsCount: agg.itemsCount,
       });
@@ -306,7 +315,7 @@ export async function getMonthlyCalendar(
         cardName: st.creditCard.name,
         date: closingOnIso,
         dueOn: dueOnIso,
-        status: st.status,
+        status: effectiveStatus,
         totalAmountCents,
         itemsCount: agg.itemsCount,
       });

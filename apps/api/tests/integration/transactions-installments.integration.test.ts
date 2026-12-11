@@ -4,6 +4,12 @@ import type { FastifyInstance } from 'fastify';
 import { buildServer } from '../../src/server.js';
 import { prisma } from '../../src/lib/prisma.js';
 import {
+  addUtcMonths,
+  formatYearMonth,
+  getCurrentUtcMonth,
+  parseYearMonth,
+} from '../../src/lib/date.js';
+import {
   cleanupTestUsers,
   getSystemCategoryId,
   registerTestUser,
@@ -698,5 +704,211 @@ describe('Transactions, Installments, Statements & Idempotency Integration', () 
           t.notes === 'Garantia estendida',
       ),
     ).toBe(true);
+  });
+
+  it('gerencia ciclo de vida OPEN -> CLOSED -> PAID (fechamento manual /close idempotente, 409 em PAID e CLOSED automático por closingOn)', async () => {
+    const user = await registerTestUser(app, createdUserIds, 'stmt-close');
+    const otherUser = await registerTestUser(
+      app,
+      createdUserIds,
+      'stmt-close-other',
+    );
+    const headers = { authorization: `Bearer ${user.accessToken}` };
+    const otherHeaders = { authorization: `Bearer ${otherUser.accessToken}` };
+    const categoryId = await getSystemCategoryId('Compras');
+
+    const cardRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/credit-cards',
+      headers,
+      payload: {
+        name: 'Cartão Ciclo Fatura',
+        closingDay: 10,
+        dueDay: 17,
+      },
+    });
+    expect(cardRes.statusCode).toBe(201);
+    const cardId = cardRes.json<{ data: { id: string } }>().data.id;
+
+    const current = parseYearMonth(getCurrentUtcMonth());
+    const futureRef = addUtcMonths(current.year, current.month, 3);
+    const futureMonthStr = formatYearMonth(futureRef.year, futureRef.month);
+    const pastRef = addUtcMonths(current.year, current.month, -2);
+    const pastMonthStr = formatYearMonth(pastRef.year, pastRef.month);
+
+    // 1. Compra futura (antes do dia 10) -> fatura futura inicia OPEN
+    const futureTxRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/transactions',
+      headers,
+      payload: {
+        type: 'EXPENSE',
+        status: 'CONFIRMED',
+        amountCents: 12000,
+        description: 'Compra Fatura Futura',
+        occurredOn: `${futureMonthStr}-05`,
+        paymentMethod: 'CREDIT',
+        categoryId,
+        creditCardId: cardId,
+      },
+    });
+    expect(futureTxRes.statusCode).toBe(201);
+    const futureStatementId = futureTxRes.json<{
+      data: { statementId: string };
+    }>().data.statementId;
+
+    const futureListRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/credit-cards/${cardId}/statements?year=${futureRef.year}`,
+      headers,
+    });
+    expect(futureListRes.statusCode).toBe(200);
+    const futureStmt = futureListRes
+      .json<{ data: Array<{ id: string; status: string }> }>()
+      .data.find((s) => s.id === futureStatementId);
+    expect(futureStmt?.status).toBe('OPEN');
+
+    // Anti-IDOR em POST /statements/:id/close
+    const idorCloseRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/statements/${futureStatementId}/close`,
+      headers: otherHeaders,
+    });
+    expect(idorCloseRes.statusCode).toBe(404);
+
+    // 2. Fechamento manual -> CLOSED (1ª chamada + 2ª chamada idempotente)
+    const closeRes1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/statements/${futureStatementId}/close`,
+      headers,
+    });
+    expect(closeRes1.statusCode).toBe(200);
+    expect(closeRes1.json<{ data: Record<string, unknown> }>().data).toMatchObject({
+      id: futureStatementId,
+      status: 'CLOSED',
+      totalAmountCents: 12000,
+      itemsCount: 1,
+    });
+
+    const closeRes2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/statements/${futureStatementId}/close`,
+      headers,
+    });
+    expect(closeRes2.statusCode).toBe(200);
+    expect(closeRes2.json<{ data: { status: string } }>().data.status).toBe(
+      'CLOSED',
+    );
+
+    // 3. Pagamento a partir de CLOSED -> PAID
+    const payRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/statements/${futureStatementId}/pay`,
+      headers,
+    });
+    expect(payRes.statusCode).toBe(200);
+    expect(payRes.json<{ data: { status: string; paidAt: string | null } }>().data).toMatchObject({
+      status: 'PAID',
+    });
+    expect(payRes.json<{ data: { paidAt: string | null } }>().data.paidAt).toBeTruthy();
+
+    // 4. Fechar fatura já PAID -> 409 CONFLICT
+    const closePaidRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/statements/${futureStatementId}/close`,
+      headers,
+    });
+    expect(closePaidRes.statusCode).toBe(409);
+    expect(closePaidRes.json()).toMatchObject({
+      error: {
+        code: 'CONFLICT',
+        message: 'Não é possível fechar uma fatura que já está paga.',
+      },
+    });
+
+    // 5. Fatura passada (closingOn <= hoje): criada já CLOSED e, mesmo se persistida OPEN, resolve automaticamente para CLOSED em statements, dashboard e calendar
+    const pastTxRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/transactions',
+      headers,
+      payload: {
+        type: 'EXPENSE',
+        status: 'CONFIRMED',
+        amountCents: 8500,
+        description: 'Compra Retroativa',
+        occurredOn: `${pastMonthStr}-05`,
+        paymentMethod: 'CREDIT',
+        categoryId,
+        creditCardId: cardId,
+      },
+    });
+    expect(pastTxRes.statusCode).toBe(201);
+    const pastStatementId = pastTxRes.json<{
+      data: { statementId: string };
+    }>().data.statementId;
+
+    const createdPastDb = await prisma.creditCardStatement.findUnique({
+      where: { id: pastStatementId },
+      select: { status: true },
+    });
+    expect(createdPastDb?.status).toBe('CLOSED');
+
+    // Simula fatura legada ainda persistida como OPEN no banco com closingOn <= hoje
+    await prisma.creditCardStatement.update({
+      where: { id: pastStatementId },
+      data: { status: 'OPEN' },
+    });
+
+    const [pastStatementsRes, pastDashboardRes, pastCalendarRes] =
+      await Promise.all([
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/credit-cards/${cardId}/statements?year=${pastRef.year}`,
+          headers,
+        }),
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/dashboard/summary?month=${pastMonthStr}`,
+          headers,
+        }),
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/calendar?month=${pastMonthStr}`,
+          headers,
+        }),
+      ]);
+
+    expect(pastStatementsRes.statusCode).toBe(200);
+    const pastStmtItem = pastStatementsRes
+      .json<{ data: Array<{ id: string; status: string }> }>()
+      .data.find((s) => s.id === pastStatementId);
+    expect(pastStmtItem?.status).toBe('CLOSED');
+
+    expect(pastDashboardRes.statusCode).toBe(200);
+    const dashStmt = pastDashboardRes
+      .json<{
+        statements: Array<{ statementId: string; status: string }>;
+      }>()
+      .statements.find((s) => s.statementId === pastStatementId);
+    expect(dashStmt?.status).toBe('CLOSED');
+
+    expect(pastCalendarRes.statusCode).toBe(200);
+    const calEvents = pastCalendarRes
+      .json<{
+        days: Array<{
+          events: Array<{
+            kind: string;
+            statementId?: string;
+            status?: string;
+          }>;
+        }>;
+      }>()
+      .days.flatMap((d) => d.events)
+      .filter((e) => e.statementId === pastStatementId);
+
+    const dueEvent = calEvents.find((e) => e.kind === 'STATEMENT_DUE');
+    const closingEvent = calEvents.find((e) => e.kind === 'STATEMENT_CLOSING');
+    expect(dueEvent?.status).toBe('CLOSED');
+    expect(closingEvent?.status).toBe('CLOSED');
   });
 });

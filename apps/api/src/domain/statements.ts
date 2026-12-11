@@ -2,6 +2,7 @@ import {
   addUtcMonths,
   extractUtcParts,
   formatUtcDateToIso,
+  getTodayUtcIso,
   makeClampedUtcDate,
   parseIsoDateToUtc,
 } from '../lib/date.js';
@@ -14,6 +15,23 @@ export interface StatementPeriod {
   dueOn: Date;
   closingOnIso: string;
   dueOnIso: string;
+}
+
+export type EffectiveStatementStatus = 'OPEN' | 'CLOSED' | 'PAID';
+
+export function resolveEffectiveStatementStatus(
+  persistedStatus: EffectiveStatementStatus,
+  closingOnIso: string,
+  todayIso?: string,
+): EffectiveStatementStatus {
+  if (persistedStatus === 'PAID') {
+    return 'PAID';
+  }
+  if (persistedStatus === 'CLOSED') {
+    return 'CLOSED';
+  }
+  const referenceTodayIso = todayIso ?? getTodayUtcIso();
+  return referenceTodayIso >= closingOnIso ? 'CLOSED' : 'OPEN';
 }
 
 function assertValidBillingDays(closingDay: number, dueDay: number): void {

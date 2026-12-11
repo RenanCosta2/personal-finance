@@ -20,6 +20,7 @@ import {
   toSafeNumberCents,
   toSignedSafeNumberCents,
 } from '../../lib/money.js';
+import { resolveEffectiveStatementStatus } from '../../domain/statements.js';
 import { materializeUserRecurrences } from '../recurrences/recurrences.service.js';
 import type {
   DashboardCashflowQuery,
@@ -492,13 +493,18 @@ export async function getDashboardSummary(
       totalAmountCents: 0n,
       itemsCount: 0,
     };
+    const closingOnIso = formatUtcDateToIso(st.closingOn);
 
     return {
       statementId: st.id,
       creditCardId: st.creditCard.id,
       cardName: st.creditCard.name,
-      status: st.status,
-      closingOn: formatUtcDateToIso(st.closingOn),
+      status: resolveEffectiveStatementStatus(
+        st.status,
+        closingOnIso,
+        todayUtcIso,
+      ),
+      closingOn: closingOnIso,
       dueOn: formatUtcDateToIso(st.dueOn),
       totalAmountCents: toSafeNumberCents(agg.totalAmountCents),
       itemsCount: agg.itemsCount,

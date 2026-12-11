@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateInstallmentStatementPeriods,
   calculateStatementPeriod,
+  resolveEffectiveStatementStatus,
 } from '../../src/domain/statements.js';
 
 describe('calculateStatementPeriod', () => {
@@ -98,5 +99,43 @@ describe('calculateStatementPeriod', () => {
       '2026-03-10',
       '2026-04-10',
     ]);
+  });
+});
+
+describe('resolveEffectiveStatementStatus', () => {
+  it('mantém OPEN quando persistido OPEN e hoje é anterior a closingOn', () => {
+    expect(
+      resolveEffectiveStatementStatus('OPEN', '2026-06-10', '2026-06-09'),
+    ).toBe('OPEN');
+  });
+
+  it('resolve automaticamente para CLOSED quando persistido OPEN e hoje é igual a closingOn', () => {
+    expect(
+      resolveEffectiveStatementStatus('OPEN', '2026-06-10', '2026-06-10'),
+    ).toBe('CLOSED');
+  });
+
+  it('resolve automaticamente para CLOSED quando persistido OPEN e hoje é posterior a closingOn', () => {
+    expect(
+      resolveEffectiveStatementStatus('OPEN', '2026-06-10', '2026-06-11'),
+    ).toBe('CLOSED');
+  });
+
+  it('preserva CLOSED manual mesmo antes da data de fechamento', () => {
+    expect(
+      resolveEffectiveStatementStatus('CLOSED', '2026-06-10', '2026-06-01'),
+    ).toBe('CLOSED');
+  });
+
+  it('preserva PAID independentemente da data de fechamento', () => {
+    expect(
+      resolveEffectiveStatementStatus('PAID', '2026-06-10', '2026-06-01'),
+    ).toBe('PAID');
+    expect(
+      resolveEffectiveStatementStatus('PAID', '2026-06-10', '2026-06-10'),
+    ).toBe('PAID');
+    expect(
+      resolveEffectiveStatementStatus('PAID', '2026-06-10', '2026-06-20'),
+    ).toBe('PAID');
   });
 });
