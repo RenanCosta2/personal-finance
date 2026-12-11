@@ -587,3 +587,33 @@ Polimento de movimento 60fps implementado exclusivamente com CSS GPU-composited 
   - **Cabeçalho e Legenda:** `CardHeader` empilha no mobile (`flex-col gap-2 sm:flex-row sm:items-center sm:justify-between`) para exibir a legenda (`Receitas`, `Despesas`, `Saldo`) logo abaixo da descrição em `< 640px`, mantendo alinhamento à direita em `sm+`.
   - **Eixo X simétrico:** `interval={0}` e `padding={{ left: 6, right: 6 }}` com `dataKey="monthLabel"` preservado (`ReferenceLine` e `Tooltip` intactos); no mobile renderiza abreviação capitalizada de 3 letras (`formatMobileMonthTick`, ex.: `Set`, `Out`, `Nov`, `Dez`, `Jan`) em `fontSize={10}` com destaque para o mês selecionado.
   - **Eixo Y & Barras no mobile:** `YAxis` compacto (`width={42}` e `formatMobileYAxisTick` sem prefixo `"R$ "`, ex.: `5k`, `1,2k`, `500`, `0`), `ComposedChart` com `margin={{ top: 12, right: 6, left: 0, bottom: 0 }}`, `barGap={2}` e `maxBarSize={14}`; `<LabelList>` acima das barras é renderizado apenas no desktop (`!isMobileChart`), mantendo o layout Desktop (`sm+`/`lg+`) 100% preservado.
+
+---
+
+## 16. Ciclo de Vida de Faturas — Fechamento Manual & Destaque Visual
+
+Implementação da **Etapa 2** consumindo `POST /api/v1/statements/:statementId/close` (Seção 13 de `03_backend_api.md`), mantendo responsividade Desktop + Mobile Bottom Sheet e Design Tokens Claro/Escuro.
+
+### 16.1 Hook `useCloseStatement` (`apps/web/src/hooks/use-finance-queries.ts`)
+- Chama `POST /statements/${statementId}/close` retornando `StatementDto`.
+- No `onSuccess(updatedStatement)`:
+  - Atualiza imediatamente `queryKeys.statements.detail(updatedStatement.id)` via `queryClient.setQueryData<StatementDetailDto>`, preservando `creditCard` e `transactions` e atualizando `status` e `updatedAt` instantaneamente no modal aberto;
+  - Dispara `void invalidateFinancialQueries(queryClient)` em segundo plano (padrão não-bloqueante da Onda 6), sincronizando Cartões, Dashboard e Calendário.
+
+### 16.2 Destaque Visual e Fechamento Manual em `CardsPage` (`apps/web/src/pages/cards-page.tsx`)
+- **Lista de faturas:**
+  - Faturas com `status === 'CLOSED'` recebem destaque sutil com tokens semânticos (`border-[var(--pending)]/35 bg-[var(--pending-soft)]/20 hover:border-[var(--pending)]/60`).
+  - Rótulo contextual no botão de ação: `CLOSED` → `"Detalhes / Pagar"`, `OPEN` → `"Ver Detalhes"`, `PAID` → `"Detalhes"`.
+- **Modal de Detalhes da Fatura (`Dialog`):**
+  - **Summary Banner:** exibe nota contextual `"Fatura fechada — pronta para pagamento."` em `text-[var(--pending)]` quando `CLOSED`, e `"Fatura aberta — compras futuras entram até o fechamento."` em `text-[var(--text-muted)]` quando `OPEN` (preservando `"Paga em ..."` quando `paidAt` estiver presente).
+  - **Rodapé responsivo (`flex w-full flex-wrap items-center justify-end gap-2`):**
+    - Botão de fechar janela renomeado de `"Fechar"` para **`"Voltar"`** para evitar ambiguidade.
+    - Quando `status === 'OPEN'`: exibe botão secundário/outline **`Fechar Fatura`** (ícone `Lock`, `isLoading={closeStatement.isPending}`) acionando `useCloseStatement`, com toast `"Fatura marcada como fechada."` e tratamento via `getFriendlyErrorMessage`.
+    - Mantém o botão primário **`Marcar Fatura como Paga`** disponível para `OPEN` e `CLOSED` (desabilitado durante o fechamento em voo).
+
+### 16.3 Validações do Fechamento Manual de Fatura
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Frontend | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `cards-page`: `17.72 kB`, `index`: `298.25 kB`, `vendor-charts`: `482.25 kB`, CSS: `64.71 kB`) |
