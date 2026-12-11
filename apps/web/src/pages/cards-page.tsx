@@ -9,6 +9,7 @@ import {
   CreditCard,
   Eye,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Receipt,
@@ -34,6 +35,7 @@ import { Switch } from '@/components/ui/switch';
 import {
   useAccounts,
   useCardStatements,
+  useCloseStatement,
   useCreateCreditCard,
   useCreditCards,
   useDeleteCreditCard,
@@ -97,6 +99,7 @@ export function CardsPage() {
   const createCard = useCreateCreditCard();
   const updateCard = useUpdateCreditCard();
   const deleteCard = useDeleteCreditCard();
+  const closeStatement = useCloseStatement();
   const payStatement = usePayStatement();
 
   const cards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data]);
@@ -210,6 +213,16 @@ export function CardsPage() {
       await deleteCard.mutateAsync(deleteCardTarget.id);
       toast.success('Cartão excluído.');
       setDeleteCardTarget(null);
+    } catch (err) {
+      toast.error(getFriendlyErrorMessage(err));
+    }
+  };
+
+  const handleCloseStatement = async () => {
+    if (!detailStatementId) return;
+    try {
+      await closeStatement.mutateAsync(detailStatementId);
+      toast.success('Fatura marcada como fechada.');
     } catch (err) {
       toast.error(getFriendlyErrorMessage(err));
     }
@@ -473,7 +486,12 @@ export function CardsPage() {
                           setDetailStatementId(st.id);
                         }
                       }}
-                      className="flex flex-col gap-2.5 sm:gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 sm:p-3.5 transition-colors hover:border-[var(--border-strong)] sm:flex-row sm:items-center sm:justify-between cursor-pointer"
+                      className={cn(
+                        'flex flex-col gap-2.5 sm:gap-3 rounded-xl border p-3 sm:p-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between cursor-pointer',
+                        st.status === 'CLOSED'
+                          ? 'border-[var(--pending)]/35 bg-[var(--pending-soft)]/20 hover:border-[var(--pending)]/60'
+                          : 'border-[var(--border)] bg-[var(--bg)]/60 hover:border-[var(--border-strong)]',
+                      )}
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 sm:justify-start">
@@ -510,7 +528,11 @@ export function CardsPage() {
                           onClick={() => setDetailStatementId(st.id)}
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          {st.status !== 'PAID' ? 'Detalhes / Pagar' : 'Detalhes'}
+                          {st.status === 'CLOSED'
+                            ? 'Detalhes / Pagar'
+                            : st.status === 'OPEN'
+                              ? 'Ver Detalhes'
+                              : 'Detalhes'}
                         </Button>
                       </div>
                     </div>
@@ -651,17 +673,30 @@ export function CardsPage() {
         }
         size="lg"
         footer={
-          <>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
             <Button variant="ghost" onClick={closeStatementModal}>
-              Fechar
+              Voltar
             </Button>
+            {statementDetail && statementDetail.status === 'OPEN' && (
+              <Button
+                variant="outline"
+                onClick={() => void handleCloseStatement()}
+                isLoading={closeStatement.isPending}
+              >
+                <Lock className="h-4 w-4" />
+                Fechar Fatura
+              </Button>
+            )}
             {statementDetail && statementDetail.status !== 'PAID' && (
-              <Button onClick={() => setConfirmPayOpen(true)}>
+              <Button
+                onClick={() => setConfirmPayOpen(true)}
+                disabled={closeStatement.isPending}
+              >
                 <CheckCircle2 className="h-4 w-4" />
                 Marcar Fatura como Paga
               </Button>
             )}
-          </>
+          </div>
         }
       >
         {statementDetailQuery.isLoading ? (
@@ -684,6 +719,16 @@ export function CardsPage() {
                     {statementDetail.itemsCount === 1 ? 'lançamento' : 'lançamentos'}
                   </span>
                 </div>
+                {statementDetail.status === 'CLOSED' && (
+                  <p className="text-xs text-[var(--pending)]">
+                    Fatura fechada — pronta para pagamento.
+                  </p>
+                )}
+                {statementDetail.status === 'OPEN' && (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Fatura aberta — compras futuras entram até o fechamento.
+                  </p>
+                )}
                 {statementDetail.paidAt && (
                   <p className="text-xs text-[var(--income)]">
                     Paga em {formatTimestampLocal(statementDetail.paidAt)}

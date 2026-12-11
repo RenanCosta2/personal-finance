@@ -740,6 +740,33 @@ export function usePayStatement() {
   });
 }
 
+export function useCloseStatement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (statementId: string) => {
+      const res = await apiRequest<DataResponse<StatementDto>>(
+        `/statements/${statementId}/close`,
+        { method: 'POST' },
+      );
+      return res.data;
+    },
+    onSuccess: (updatedStatement) => {
+      queryClient.setQueryData<StatementDetailDto>(
+        queryKeys.statements.detail(updatedStatement.id),
+        (old) =>
+          old
+            ? {
+                ...old,
+                status: updatedStatement.status,
+                updatedAt: updatedStatement.updatedAt,
+              }
+            : old,
+      );
+      void invalidateFinancialQueries(queryClient);
+    },
+  });
+}
+
 // ============================================================================
 // Mutations — Categories
 // ============================================================================
