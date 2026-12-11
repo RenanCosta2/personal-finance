@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type CSSProperties } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,6 +26,11 @@ import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/contexts/theme-context';
+import {
+  accountsQueryOptions,
+  categoriesQueryOptions,
+  creditCardsQueryOptions,
+} from '@/hooks/use-finance-queries';
 import { prefetchRoute } from '@/lib/route-prefetch';
 import { cn } from '@/lib/utils';
 
@@ -115,6 +120,11 @@ export function AppLayout() {
     (to: string) => prefetchRoute(to, queryClient),
     [queryClient],
   );
+  const handlePrefetchQuickModal = useCallback(() => {
+    void queryClient.prefetchQuery(categoriesQueryOptions('EXPENSE'));
+    void queryClient.prefetchQuery(accountsQueryOptions(false));
+    void queryClient.prefetchQuery(creditCardsQueryOptions(false));
+  }, [queryClient]);
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -170,6 +180,8 @@ export function AppLayout() {
             <Button
               className="w-full justify-center"
               onClick={() => setQuickModalOpen(true)}
+              onMouseEnter={handlePrefetchQuickModal}
+              onFocus={handlePrefetchQuickModal}
             >
               <Plus className="h-4 w-4" />
               Nova Movimentação
@@ -332,15 +344,31 @@ export function AppLayout() {
             onTouchStart={() => handlePrefetch('/')}
             className={({ isActive }) =>
               cn(
-                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                'relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-all duration-200 active:scale-[0.92]',
                 isActive
                   ? 'text-[var(--primary)]'
                   : 'text-[var(--text-muted)] active:text-[var(--text)]',
               )
             }
           >
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Início</span>
+            {({ isActive }) => (
+              <>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-0.5 h-1 w-5 rounded-full bg-[var(--primary)] transition-all duration-200',
+                    isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-50',
+                  )}
+                />
+                <LayoutDashboard
+                  className={cn(
+                    'h-5 w-5 transition-transform duration-200',
+                    isActive && 'scale-105',
+                  )}
+                />
+                <span>Início</span>
+              </>
+            )}
           </NavLink>
 
           {/* 2. Extrato */}
@@ -351,26 +379,56 @@ export function AppLayout() {
             onTouchStart={() => handlePrefetch('/transactions')}
             className={({ isActive }) =>
               cn(
-                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                'relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-all duration-200 active:scale-[0.92]',
                 isActive
                   ? 'text-[var(--primary)]'
                   : 'text-[var(--text-muted)] active:text-[var(--text)]',
               )
             }
           >
-            <ArrowLeftRight className="h-5 w-5" />
-            <span>Extrato</span>
+            {({ isActive }) => (
+              <>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-0.5 h-1 w-5 rounded-full bg-[var(--primary)] transition-all duration-200',
+                    isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-50',
+                  )}
+                />
+                <ArrowLeftRight
+                  className={cn(
+                    'h-5 w-5 transition-transform duration-200',
+                    isActive && 'scale-105',
+                  )}
+                />
+                <span>Extrato</span>
+              </>
+            )}
           </NavLink>
 
-          {/* 3. Botão Central + (Destaque) */}
+          {/* 3. Botão Central + (Destaque com Spring + Rotação 45° quando aberto) */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={() => setQuickModalOpen(true)}
+              onMouseEnter={handlePrefetchQuickModal}
+              onFocus={handlePrefetchQuickModal}
+              onTouchStart={handlePrefetchQuickModal}
               aria-label="Nova movimentação"
-              className="flex h-12 w-12 -mt-4 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-md)] ring-4 ring-[var(--bg)] transition-transform duration-150 active:scale-95 cursor-pointer"
+              aria-expanded={quickModalOpen}
+              className={cn(
+                'flex h-12 w-12 -mt-4 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-md)] ring-4 ring-[var(--bg)] transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-90 cursor-pointer',
+                quickModalOpen &&
+                  '-translate-y-0.5 scale-105 shadow-[0_8px_24px_var(--ring)]',
+              )}
             >
-              <Plus className="h-6 w-6" strokeWidth={2.5} />
+              <Plus
+                className={cn(
+                  'h-6 w-6 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+                  quickModalOpen && 'rotate-45',
+                )}
+                strokeWidth={2.5}
+              />
             </button>
           </div>
 
@@ -382,15 +440,31 @@ export function AppLayout() {
             onTouchStart={() => handlePrefetch('/calendar')}
             className={({ isActive }) =>
               cn(
-                'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors',
+                'relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-all duration-200 active:scale-[0.92]',
                 isActive
                   ? 'text-[var(--primary)]'
                   : 'text-[var(--text-muted)] active:text-[var(--text)]',
               )
             }
           >
-            <CalendarDays className="h-5 w-5" />
-            <span>Calendário</span>
+            {({ isActive }) => (
+              <>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-0.5 h-1 w-5 rounded-full bg-[var(--primary)] transition-all duration-200',
+                    isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-50',
+                  )}
+                />
+                <CalendarDays
+                  className={cn(
+                    'h-5 w-5 transition-transform duration-200',
+                    isActive && 'scale-105',
+                  )}
+                />
+                <span>Calendário</span>
+              </>
+            )}
           </NavLink>
 
           {/* 5. Mais */}
@@ -400,13 +474,25 @@ export function AppLayout() {
             aria-label="Mais opções"
             aria-expanded={moreSheetOpen}
             className={cn(
-              'flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors cursor-pointer',
+              'relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-all duration-200 active:scale-[0.92] cursor-pointer',
               isMoreActive
                 ? 'text-[var(--primary)]'
                 : 'text-[var(--text-muted)] active:text-[var(--text)]',
             )}
           >
-            <LayoutGrid className="h-5 w-5" />
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute top-0.5 h-1 w-5 rounded-full bg-[var(--primary)] transition-all duration-200',
+                isMoreActive ? 'opacity-100 scale-100' : 'opacity-0 scale-50',
+              )}
+            />
+            <LayoutGrid
+              className={cn(
+                'h-5 w-5 transition-transform duration-200',
+                isMoreActive && 'scale-105',
+              )}
+            />
             <span>Mais</span>
           </button>
         </div>
@@ -422,7 +508,7 @@ export function AppLayout() {
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2.5">
-            {MORE_SHEET_ITEMS.map((item) => {
+            {MORE_SHEET_ITEMS.map((item, index) => {
               const Icon = item.icon;
               const active = location.pathname.startsWith(item.to);
               return (
@@ -433,8 +519,9 @@ export function AppLayout() {
                   onMouseEnter={() => handlePrefetch(item.to)}
                   onFocus={() => handlePrefetch(item.to)}
                   onTouchStart={() => handlePrefetch(item.to)}
+                  style={{ '--stagger-index': Math.min(index, 7) } as CSSProperties}
                   className={cn(
-                    'flex items-center gap-2.5 rounded-xl border p-3 transition-all duration-150 active:scale-[0.98]',
+                    'stagger-item flex items-center gap-2.5 rounded-xl border p-3 transition-all duration-150 active:scale-[0.96]',
                     active
                       ? 'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50 text-[var(--primary)]'
                       : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)] hover:bg-[var(--surface-elevated)]',

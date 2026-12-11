@@ -933,7 +933,20 @@ export function TransactionModal({
         </div>
       )}
 
-      {/* === MODO 1: Edição de Grupo de Parcelamento === */}
+      {/* === Conteúdo Alternável por Aba / Escopo (com transição suave) === */}
+      <div
+        key={
+          isEditingGroup
+            ? 'edit-group'
+            : showInstallmentCreateForm
+              ? 'create-installment'
+              : isEditing
+                ? 'edit-single'
+                : 'create-simple'
+        }
+        className="tab-content-enter"
+      >
+        {/* === MODO 1: Edição de Grupo de Parcelamento === */}
       {isEditingGroup ? (
         installmentGroupQuery.isPending ? (
           <div className="space-y-4 py-2">
@@ -1654,6 +1667,7 @@ export function TransactionModal({
           </FormField>
         </form>
       )}
+      </div>
     </Dialog>
   );
 }

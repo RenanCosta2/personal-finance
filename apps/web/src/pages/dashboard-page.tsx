@@ -777,7 +777,7 @@ export function DashboardPage() {
       <div
         className={cn(
           'grid grid-cols-1 gap-4 lg:gap-6 xl:grid-cols-12',
-          mobileTab !== 'charts' && 'hidden lg:grid',
+          mobileTab === 'charts' ? 'tab-content-enter lg:animate-none' : 'hidden lg:grid',
         )}
       >
         {/* Fluxo de Caixa (M-3 até M+3) */}
@@ -1098,7 +1098,7 @@ export function DashboardPage() {
         className={cn(
           'grid grid-cols-1 gap-4 lg:gap-6 lg:grid-cols-12 transition-opacity duration-200',
           isSummaryUpdating ? 'opacity-75' : 'opacity-100',
-          mobileTab !== 'overview' && 'hidden lg:grid',
+          mobileTab === 'overview' ? 'tab-content-enter lg:animate-none' : 'hidden lg:grid',
         )}
       >
         {/* Faturas com Vencimento no Mês (order-2 no mobile para priorizar Pendências no topo) */}
