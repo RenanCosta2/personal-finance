@@ -579,4 +579,11 @@ Polimento de movimento 60fps implementado exclusivamente com CSS GPU-composited 
 | Validação | Comando | Resultado |
 |---|---|---|
 | Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
-| Build Frontend | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `index`: `298.01 kB`, `vendor-charts`: `482.25 kB`, CSS: `64.25 kB`) |
+| Build Frontend | `npm --workspace=apps/web run build` | **Aprovado** (`tsc --noEmit && vite build`, 0 erros e 0 avisos; `dashboard-page`: `28.91 kB`, `index`: `298.01 kB`, `vendor-charts`: `482.25 kB`, CSS: `64.25 kB`) |
+
+### 15.5 Ajuste Mobile — Dashboard & Fluxo de Caixa (`apps/web/src/pages/dashboard-page.tsx`)
+- **Aba padrão mobile (`MOBILE_DASHBOARD_TABS`):** reordenada para exibir `Gráficos & Análise` primeiro (esquerda) e `Pendências & Faturas` em segundo (direita), com estado inicial `mobileTab = 'charts'`.
+- **Gráfico `Fluxo de Caixa` responsivo (`isMobileChart` via `window.matchMedia('(max-width: 639px)')`):**
+  - **Cabeçalho e Legenda:** `CardHeader` empilha no mobile (`flex-col gap-2 sm:flex-row sm:items-center sm:justify-between`) para exibir a legenda (`Receitas`, `Despesas`, `Saldo`) logo abaixo da descrição em `< 640px`, mantendo alinhamento à direita em `sm+`.
+  - **Eixo X simétrico:** `interval={0}` e `padding={{ left: 6, right: 6 }}` com `dataKey="monthLabel"` preservado (`ReferenceLine` e `Tooltip` intactos); no mobile renderiza abreviação capitalizada de 3 letras (`formatMobileMonthTick`, ex.: `Set`, `Out`, `Nov`, `Dez`, `Jan`) em `fontSize={10}` com destaque para o mês selecionado.
+  - **Eixo Y & Barras no mobile:** `YAxis` compacto (`width={42}` e `formatMobileYAxisTick` sem prefixo `"R$ "`, ex.: `5k`, `1,2k`, `500`, `0`), `ComposedChart` com `margin={{ top: 12, right: 6, left: 0, bottom: 0 }}`, `barGap={2}` e `maxBarSize={14}`; `<LabelList>` acima das barras é renderizado apenas no desktop (`!isMobileChart`), mantendo o layout Desktop (`sm+`/`lg+`) 100% preservado.

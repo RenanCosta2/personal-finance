@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -92,8 +92,8 @@ import type {
 type MobileDashboardTab = 'overview' | 'charts';
 
 const MOBILE_DASHBOARD_TABS = [
-  { value: 'overview' as const, label: 'Pendências & Faturas' },
   { value: 'charts' as const, label: 'Gráficos & Análise' },
+  { value: 'overview' as const, label: 'Pendências & Faturas' },
 ];
 
 const DASHBOARD_TYPE_OPTIONS: readonly MultiSelectOption[] = [
@@ -125,6 +125,26 @@ function formatChartDataLabel(value: unknown): string {
   return formatCurrencyCompact(num);
 }
 
+function formatMobileMonthTick(label: string): string {
+  const abbr = label.slice(0, 3);
+  if (!abbr) return '';
+  return abbr.charAt(0).toUpperCase() + abbr.slice(1).toLowerCase();
+}
+
+function formatMobileYAxisTick(cents: number): string {
+  const reais = cents / 100;
+  if (reais === 0) return '0';
+  const sign = reais < 0 ? '-' : '';
+  const abs = Math.abs(reais);
+  if (abs >= 1_000_000) {
+    return `${sign}${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}M`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}${(abs / 1_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}k`;
+  }
+  return `${sign}${Math.round(abs)}`;
+}
+
 interface FilterChip {
   key: string;
   label: string;
@@ -135,8 +155,28 @@ export function DashboardPage() {
   const { theme } = useTheme();
   const [month, setMonth] = useState<string>(getCurrentYearMonth);
   const [dateMode, setDateMode] = useState<DateMode>('settlement');
-  const [mobileTab, setMobileTab] = useState<MobileDashboardTab>('overview');
+  const [mobileTab, setMobileTab] = useState<MobileDashboardTab>('charts');
   const [confirmTarget, setConfirmTarget] = useState<ConfirmableTransaction | null>(null);
+  const [isMobileChart, setIsMobileChart] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mediaQuery = window.matchMedia('(max-width: 639px)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      setIsMobileChart(event.matches);
+    };
+    setIsMobileChart(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => {
+      mediaQuery.removeEventListener('change', handleChange);
+    };
+  }, []);
 
   // Filtros opcionais do Dashboard (recolhidos por padrão — visão geral completa)
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -787,14 +827,14 @@ export function DashboardPage() {
             isCashflowUpdating ? 'opacity-75' : 'opacity-100',
           )}
         >
-          <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
+          <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between space-y-0 px-4 pt-4 pb-2 lg:px-5 lg:pt-5 lg:pb-3">
             <div>
               <CardTitle>Fluxo de Caixa</CardTitle>
               <CardDescription>
                 3 meses anteriores, mês atual e 3 meses futuros
               </CardDescription>
             </div>
-            <div className="hidden sm:flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
               <span className="flex items-center gap-1.5">
                 <span
                   className="h-2.5 w-2.5 rounded-xs"
@@ -832,8 +872,12 @@ export function DashboardPage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={cashflowSeries}
-                    margin={{ top: 26, right: 8, left: 0, bottom: 0 }}
-                    barGap={3}
+                    margin={
+                      isMobileChart
+                        ? { top: 12, right: 6, left: 0, bottom: 0 }
+                        : { top: 26, right: 8, left: 0, bottom: 0 }
+                    }
+                    barGap={isMobileChart ? 2 : 3}
                   >
                     <CartesianGrid
                       strokeDasharray="3 3"
@@ -842,6 +886,8 @@ export function DashboardPage() {
                     />
                     <XAxis
                       dataKey="monthLabel"
+                      interval={0}
+                      padding={{ left: 6, right: 6 }}
                       axisLine={false}
                       tickLine={false}
                       tick={(props: {
@@ -851,6 +897,9 @@ export function DashboardPage() {
                       }) => {
                         const label = props.payload?.value ?? '';
                         const isSelected = label === selectedMonthLabel;
+                        const displayLabel = isMobileChart
+                          ? formatMobileMonthTick(label)
+                          : label;
                         return (
                           <text
                             x={Number(props.x ?? 0)}
@@ -860,7 +909,7 @@ export function DashboardPage() {
                             fontWeight={isSelected ? 600 : 400}
                             fill={isSelected ? chartColors.balance : chartColors.axis}
                           >
-                            {label}
+                            {displayLabel}
                           </text>
                         );
                       }}
@@ -869,8 +918,10 @@ export function DashboardPage() {
                       tick={{ fill: chartColors.axis, fontSize: 10 }}
                       axisLine={false}
                       tickLine={false}
-                      width={56}
-                      tickFormatter={(val: number) => formatCurrencyCompact(val)}
+                      width={isMobileChart ? 42 : 56}
+                      tickFormatter={(val: number) =>
+                        isMobileChart ? formatMobileYAxisTick(val) : formatCurrencyCompact(val)
+                      }
                     />
                     <ReferenceLine
                       x={selectedMonthLabel}
@@ -927,40 +978,44 @@ export function DashboardPage() {
                       name="Receitas"
                       fill={chartColors.income}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={22}
+                      maxBarSize={isMobileChart ? 14 : 22}
                       animationDuration={280}
                     >
-                      <LabelList
-                        dataKey="receitasCents"
-                        position="top"
-                        offset={5}
-                        formatter={formatChartDataLabel}
-                        style={{
-                          fill: chartColors.income,
-                          fontSize: 10,
-                          fontWeight: 500,
-                        }}
-                      />
+                      {!isMobileChart && (
+                        <LabelList
+                          dataKey="receitasCents"
+                          position="top"
+                          offset={5}
+                          formatter={formatChartDataLabel}
+                          style={{
+                            fill: chartColors.income,
+                            fontSize: 10,
+                            fontWeight: 500,
+                          }}
+                        />
+                      )}
                     </Bar>
                     <Bar
                       dataKey="despesasCents"
                       name="Despesas"
                       fill={chartColors.expense}
                       radius={[4, 4, 0, 0]}
-                      maxBarSize={22}
+                      maxBarSize={isMobileChart ? 14 : 22}
                       animationDuration={280}
                     >
-                      <LabelList
-                        dataKey="despesasCents"
-                        position="top"
-                        offset={5}
-                        formatter={formatChartDataLabel}
-                        style={{
-                          fill: chartColors.expense,
-                          fontSize: 10,
-                          fontWeight: 500,
-                        }}
-                      />
+                      {!isMobileChart && (
+                        <LabelList
+                          dataKey="despesasCents"
+                          position="top"
+                          offset={5}
+                          formatter={formatChartDataLabel}
+                          style={{
+                            fill: chartColors.expense,
+                            fontSize: 10,
+                            fontWeight: 500,
+                          }}
+                        />
+                      )}
                     </Bar>
                     <Line
                       type="monotone"
