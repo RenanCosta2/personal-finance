@@ -1556,3 +1556,68 @@ Todas as otimizações da Onda 6 — Etapa 1 são **100% transparentes e retroco
 | Testes Unitários | `npm test` | **37/37 aprovados** |
 | Testes de Integração (PostgreSQL real) | `npm test` | **30/30 aprovados** (26 anteriores + 4 novos em `performance-wave6.integration.test.ts`: cache/invalidação/dedup in-flight de recorrências, `withIdempotency` otimizado + chave expirada, integridade de `netWorth` SQL + `statements` `groupBy`, compressão HTTP `gzip`) |
 | Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
+
+---
+
+## 13. Ciclo de Vida de Faturas (`OPEN -> CLOSED -> PAID`) & Fechamento Manual
+
+Sem qualquer migration de banco, o enum `StatementStatus` (`OPEN | CLOSED | PAID`) passa a refletir automaticamente o fechamento por data (`closingOn`) e também suporta fechamento manual explícito pelo usuário.
+
+### 13.1 Regra Automática de Status Efetivo (`resolveEffectiveStatementStatus`)
+- **Função pura de domínio:** `apps/api/src/domain/statements.ts` (`resolveEffectiveStatementStatus(persistedStatus, closingOnIso, todayIso?)`).
+- **Regras:**
+  - `PAID` -> sempre retorna `PAID`.
+  - `CLOSED` -> sempre retorna `CLOSED` (inclusive quando fechada manualmente antes de `closingOn`).
+  - `OPEN` e `todayUtcIso >= closingOnIso` -> retorna automaticamente `CLOSED` (alinhado com `calculateStatementPeriod`, onde compras no dia `closingOn` já entram na fatura seguinte).
+  - `OPEN` e `todayUtcIso < closingOnIso` -> retorna `OPEN`.
+- **Consistência global na API:** aplicada em `GET /api/v1/credit-cards/:id/statements`, `GET /api/v1/statements/:statementId`, `GET /api/v1/dashboard/summary` (`statements[]`) e `GET /api/v1/calendar` (`STATEMENT_DUE` e `STATEMENT_CLOSING`).
+- **Criação de faturas retroativas:** `upsertStatementForCard` e `ensureStatementsForCardBatch` já persistem `status = 'CLOSED'` quando `period.closingOnIso <= todayUtcIso` (e `'OPEN'` caso contrário).
+- **Trava contábil preservada:** a proteção estrutural de parcelamentos (`PATCH /api/v1/installment-groups/:id`) e a proteção de sincronização de recorrências (`PATCH/DELETE /api/v1/recurrences/:id`) continuam bloqueando **apenas faturas `PAID`**; faturas `CLOSED` ainda permitem ajustes/lançamentos antes do pagamento.
+- **Otimização adicional:** `aggregateStatementTotals` em `statements.service.ts` foi migrado para `transaction.groupBy` (`_sum` + `_count`), eliminando transferências de linhas individuais.
+
+### 13.2 Fechamento Manual de Fatura (`POST /api/v1/statements/:statementId/close`)
+- **Autenticação:** Obrigatória (`Bearer` JWT) com validação estrita de ownership (`userId` -> `404 NOT_FOUND` anti-IDOR).
+- **Comportamento:**
+  - `OPEN -> CLOSED`: atualiza atomicamente no banco para `status = 'CLOSED'` e grava `audit_logs` (`entityType: 'CREDIT_CARD_STATEMENT'`, `action: 'CLOSE'`).
+  - `CLOSED -> CLOSED`: operação **idempotente**, retorna `200 OK` com o `StatementDto` atualizado sem regravar auditoria.
+  - `PAID`: retorna **`409 CONFLICT`** (`"Não é possível fechar uma fatura que já está paga."`).
+  - `POST /api/v1/statements/:statementId/pay` continua aceitando tanto faturas `OPEN` quanto `CLOSED` normalmente.
+- **Response `200 OK`:**
+```json
+{
+  "data": {
+    "id": "b1111111-2222-3333-4444-555555555555",
+    "creditCardId": "c1111111-2222-3333-4444-555555555555",
+    "referenceYear": 2026,
+    "referenceMonth": 12,
+    "closingOn": "2026-12-10",
+    "dueOn": "2026-12-17",
+    "status": "CLOSED",
+    "paidAt": null,
+    "totalAmountCents": 12000,
+    "itemsCount": 1,
+    "createdAt": "2026-12-01T10:00:00.000Z",
+    "updatedAt": "2026-12-11T14:30:00.000Z"
+  }
+}
+```
+- **Erro `409 CONFLICT` (fatura já paga):**
+```json
+{
+  "error": {
+    "code": "CONFLICT",
+    "message": "Não é possível fechar uma fatura que já está paga.",
+    "details": []
+  }
+}
+```
+
+### 13.3 Resultado das Validações Executadas (Ciclo de Vida de Faturas `CLOSED`)
+
+| Validação | Comando | Resultado |
+|---|---|---|
+| Typecheck Monorepo | `npm run typecheck` | **Aprovado** (`@financas/api` e `@financas/web`, 0 erros) |
+| Build Monorepo | `npm run build` | **Aprovado** (`prisma generate && tsc` + `tsc --noEmit && vite build`, 0 erros) |
+| Testes Unitários | `npm test` | **42/42 aprovados** (37 anteriores + 5 novos para `resolveEffectiveStatementStatus`) |
+| Testes de Integração (PostgreSQL real) | `npm test` | **31/31 aprovados** (30 anteriores + 1 novo cobrindo `OPEN -> CLOSED` manual idempotente, `CLOSED -> PAID`, `409` em `PAID`, anti-IDOR `404` e resolução automática `CLOSED` por `closingOn` em statements, dashboard e calendário) |
+| Integridade do Seed após testes | Verificação SQL | **14 categorias padrão preservadas**, **0 usuários de teste remanescentes** |
